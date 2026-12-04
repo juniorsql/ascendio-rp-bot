@@ -51,7 +51,7 @@ export class Referrals {
     const { rulesChannelId, loreChannelId } = this.config;
     const rules = rulesChannelId ? `<#${rulesChannelId}>` : '**Regras**';
     const lore = loreChannelId ? `<#${loreChannelId}>` : '**Profeta Diário**';
-    return `Antes da entrevista, oriente a pessoa indicada a ler as ${rules} e o ${lore}, onde estão a lore e a ambientação do servidor.`;
+    return `Antes do alinhamento, oriente a pessoa indicada a ler as ${rules} e o ${lore}, onde estão a lore e a ambientação do servidor.`;
   }
 
   private async channel(id: string) {
@@ -70,7 +70,7 @@ export class Referrals {
       embeds: [{
         title: '⭐ Indicações • Ascendio RP',
         color: 0xb69a60,
-        description: '**Como indicar**\n1. Clique em **🪄 Indicar jogador**.\n2. Cole o ID do Discord da pessoa e confira o perfil exibido.\n3. Confirme. O bot registra a indicação e aplica o cargo **⭐ Indicado**.\n\nA staff atribui manualmente o cargo **Aguardando Entrevista** e combina o horário com o indicado.\n\n**Responsabilidade pela indicação**\n' + responsibility,
+        description: '**Como indicar**\n1. Clique em **🪄 Indicar jogador**.\n2. Cole o ID do Discord da pessoa e confira o perfil exibido.\n3. Confirme. O bot registra a indicação e aplica o cargo **⭐ Indicado**.\n\nA staff atribui manualmente o cargo **Aguardando Alinhamento** e combina o horário com o indicado.\n\n**Responsabilidade pela indicação**\n' + responsibility,
         fields: [
           { name: 'Leitura para a pessoa indicada', value: this.reading },
           { name: 'Como copiar o ID', value: 'Ative o **Modo desenvolvedor** nas configurações avançadas do Discord. Abra o menu do perfil da pessoa e selecione **Copiar ID de usuário**.' },
@@ -162,7 +162,7 @@ export class Referrals {
           { name: 'Indicado', value: `<@${member.id}> · ${safeText(escapeMarkdown(member.user.username))}` },
           { name: 'ID do Discord', value: member.id, inline: true },
           { name: 'Responsável pela indicação', value: `<@${inviterId}>`, inline: true },
-          { name: 'Próxima etapa', value: `A staff atribui manualmente o cargo **Aguardando Entrevista**.\n${this.reading}` },
+          { name: 'Próxima etapa', value: `A staff atribui manualmente o cargo **Aguardando Alinhamento**.\n${this.reading}` },
         ],
         description: responsibility,
         footer: { text: footer },

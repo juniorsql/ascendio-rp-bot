@@ -30,7 +30,7 @@ export function queuePanel() {
 
 const states: Partial<Record<Application['stage'], string>> = {
   review: 'Aguardando análise',
-  awaiting: 'Aguardando entrevista',
+  awaiting: 'Aguardando Alinhamento',
   publishing: 'Resultado pendente',
   approved: 'Entrevista aprovada',
   rejected: 'Reprovada',

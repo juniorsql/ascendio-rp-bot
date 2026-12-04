@@ -105,7 +105,7 @@ export class Allowlist {
     const waiting = await joinRole(guild, this.config.waitingRoleId);
     const [, scheduling] = await Promise.all([this.reviewChannel(), this.channel(this.config.scheduleChannelId), this.channel(this.config.resultChannelId)]);
     if (!scheduling.permissionsFor(waiting, false).has([PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.ReadMessageHistory])) {
-      throw new UserError('O cargo Aguardando Entrevista precisa conversar no canal de agendamento.');
+      throw new UserError('O cargo Aguardando Alinhamento precisa conversar no canal de agendamento.');
     }
     const recent = await panel.messages.fetch({ limit: 50, cache: false });
     const existing = recent.find(message => message.author.id === this.client.user?.id
@@ -250,7 +250,7 @@ export class Allowlist {
     if (app.formApprovalDm) return;
     try {
       await this.client.users.send(app.userId, {
-        content: '✨ **Seu formulário da Allowlist foi aprovado!**\n\nParabéns! Você recebeu o cargo **Aguardando Entrevista** no Ascendio RP. Fique de olho no canal de agendamento e envie sua disponibilidade para combinar o horário com a staff. Boa sorte!\n\n'
+        content: '✨ **Seu formulário da Allowlist foi aprovado!**\n\nParabéns! Você recebeu o cargo **Aguardando Alinhamento** no Ascendio RP. Fique de olho no canal de agendamento e envie sua disponibilidade para combinar o horário com a staff. Boa sorte!\n\n'
           + `[Agendar entrevista](https://discord.com/channels/${this.guildId}/${this.config.scheduleChannelId})`,
         allowedMentions: { parse: [] },
         nonce: `al-d-${app.id}`,

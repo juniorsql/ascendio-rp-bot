@@ -109,7 +109,7 @@ export function reviewCard(app: Application, page?: number) {
   const titles = {
     draft: '🔄 Ficha devolvida para ajustes',
     review: '📚 Ficha aguardando análise',
-    awaiting: '📅 Aguardando entrevista',
+    awaiting: '📅 Aguardando Alinhamento',
     publishing: '📜 Publicação do resultado pendente',
     approved: '✅ Entrevista aprovada',
     rejected: '❌ Candidatura reprovada',
@@ -207,7 +207,7 @@ export function formApprovalResultCard(app: Application, scheduleChannelId: stri
     content: `<@${app.userId}>`,
     embeds: [{
       title: '✦ FORMULÁRIO APROVADO ✦',
-      description: `Parabéns! Seu formulário da Allowlist foi aprovado. Você recebeu o cargo **Aguardando Entrevista**.\n\nFique de olho em <#${scheduleChannelId}> e envie sua disponibilidade para combinar o horário com a staff.`,
+      description: `Parabéns! Seu formulário da Allowlist foi aprovado. Você recebeu o cargo **Aguardando Alinhamento**.\n\nFique de olho em <#${scheduleChannelId}> e envie sua disponibilidade para combinar o horário com a staff.`,
       color: gold,
       fields: [
         { name: 'Personagem', value: safeText(escapeMarkdown(app.character)) },

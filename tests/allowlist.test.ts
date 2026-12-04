@@ -294,7 +294,7 @@ for (const decision of ['approved', 'rejected'] as const) test(`Allowlist restri
   assert.equal(privateNotices.length, 1);
   assert.equal(app.formApprovalDm, decision === 'approved' ? 'sent' : 'failed');
   assert.equal(privateNotices[0]?.userId, applicant);
-  assert.match(privateNotices[0]?.options.content ?? '', /recebeu o cargo \*\*Aguardando Entrevista\*\*/);
+  assert.match(privateNotices[0]?.options.content ?? '', /recebeu o cargo \*\*Aguardando Alinhamento\*\*/);
   assert.match(privateNotices[0]?.options.content ?? '', new RegExp(config.scheduleChannelId));
   const announcements = () => sent.filter(message => message.channelId === config.resultChannelId);
   assert.equal(announcements().length, 1);
