@@ -1,4 +1,4 @@
-import { ActionRowBuilder, MessageFlags, PermissionFlagsBits, UserSelectMenuBuilder, type Interaction } from 'discord.js';
+import { ActionRowBuilder, MessageFlags, PermissionFlagsBits, StringSelectMenuBuilder, UserSelectMenuBuilder, type Interaction } from 'discord.js';
 import { form } from '../components/forms.js';
 import { UserError } from '../validation/input.js';
 import type { Context } from '../commands/handler.js';
@@ -85,6 +85,14 @@ export async function ticketInteraction(i: Interaction, ctx: Context): Promise<v
     const added = await tickets.addParticipant(id ?? '', i.channelId, i.user.id, i.values[0]!);
     return void await i.editReply({ content: added ? `Pessoa adicionada: <@${i.values[0]}>. Ela já pode ler o histórico e conversar neste ticket.` : 'Essa pessoa já foi adicionada a este atendimento.', components: [], allowedMentions: { parse: [] } });
   }
+  if (i.isStringSelectMenu() && i.customId.startsWith('ticket:kick:')) {
+    const [, , id, actorId] = i.customId.split(':');
+    if (actorId !== i.user.id || i.values.length !== 1) throw new UserError('Abra o botão Remover pessoa para escolher um participante.');
+    await i.deferUpdate();
+    const userId = i.values[0]!;
+    const removed = await tickets.removeParticipant(id ?? '', i.channelId, i.user.id, userId);
+    return void await i.editReply({ content: removed ? `O acesso concedido a <@${userId}> neste ticket foi removido.` : 'Essa pessoa já saiu da lista de participantes adicionados.', components: [], allowedMentions: { parse: [] } });
+  }
   if (i.isModalSubmit()) {
     await i.deferReply({ flags: MessageFlags.Ephemeral });
     const [, action, key, panel] = i.customId.split(':');
@@ -107,6 +115,19 @@ export async function ticketInteraction(i: Interaction, ctx: Context): Promise<v
       if (ticket.status !== 'open') throw new UserError('Só é possível adicionar pessoas a um atendimento em andamento.');
       return void await i.editReply({ content: 'Escolha quem deve participar deste ticket. A pessoa terá acesso às mensagens anteriores e poderá conversar neste atendimento.',
         components: [new ActionRowBuilder<UserSelectMenuBuilder>().addComponents(new UserSelectMenuBuilder().setCustomId(`ticket:invite:${ticket.id}:${i.user.id}`).setPlaceholder('Pesquisar uma pessoa do servidor').setMinValues(1).setMaxValues(1))], allowedMentions: { parse: [] } });
+    }
+    if (action === 'remove') {
+      await i.deferReply({ flags: MessageFlags.Ephemeral });
+      const { ticket } = await tickets.getAuthorized(id ?? '', i.channelId, i.user.id, true);
+      if (ticket.status !== 'open') throw new UserError('Só é possível remover pessoas de um atendimento em andamento.');
+      const participants = ticket.participants ?? [];
+      if (!participants.length) return void await i.editReply('Este ticket ainda não tem pessoas adicionadas.');
+      const options = await Promise.all(participants.map(async ({ userId }) => {
+        const member = await tickets.member(userId).catch(() => undefined);
+        return { label: member?.displayName || userId, description: `ID ${userId}`, value: userId };
+      }));
+      const menu = new StringSelectMenuBuilder().setCustomId(`ticket:kick:${ticket.id}:${i.user.id}`).setPlaceholder('Escolha uma pessoa adicionada').addOptions(options);
+      return void await i.editReply({ content: 'Selecione quem deve perder o acesso concedido neste ticket.', components: [new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(menu)], allowedMentions: { parse: [] } });
     }
     if (action === 'close') {
       const { ticket } = await tickets.getAuthorized(id ?? '', i.channelId, i.user.id, true);

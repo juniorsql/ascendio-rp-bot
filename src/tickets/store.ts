@@ -15,6 +15,7 @@ export interface TicketConfig {
   panelChannelId: string; logChannelId: string; closedCategoryId: string;
   routes: Record<Department, { categoryId: string; roleIds: string[]; mentionRoleIds?: string[]; mentionUserIds?: string[]; parentChannelId?: string; accessRoleId?: string; notificationChannelId?: string }>;
 }
+export const ticketControlsVersion = 2;
 export interface Ticket {
   id: string; ownerId: string; department: Department; categoryId: string; roleIds: string[];
   subject: string; description: string; createdAt: number;
@@ -23,8 +24,8 @@ export interface Ticket {
   creationAttempted?: boolean;
   kind?: 'thread'; parentChannelId?: string;
   notificationStatus?: 'pending' | 'sending' | 'sent'; notificationChannelId?: string; notificationMessageId?: string;
-  participants?: { userId: string; addedBy: string; addedAt: number; pending?: boolean }[];
-  controlsVersion?: 1;
+  participants?: { userId: string; addedBy: string; addedAt: number; pending?: boolean; removalPendingBy?: string }[];
+  controlsVersion?: 1 | typeof ticketControlsVersion;
 }
 export interface TicketState { version: 1; config: TicketConfig; panelMessageId?: string; tickets: Ticket[] }
 export function ticketDefaults(): TicketConfig {
@@ -63,18 +64,19 @@ function validateState(s: TicketState): void {
   validateTicketConfig(s.config);
   if (s.panelMessageId) snowflake(s.panelMessageId);
   const ids = new Set<string>();
-  const owners = new Set<string>();
+  const ownersCreating = new Set<string>();
   for (const t of s.tickets) {
     if (!/^[a-f0-9]{20}$/.test(t.id) || ids.has(t.id)) throw new Error('ID de ticket inválido.');
     ids.add(t.id); snowflake(t.ownerId); department(t.department); snowflake(t.categoryId);
     if (!Array.isArray(t.roleIds) || t.roleIds.length > 10) throw new Error('Cargos inválidos.');
     for (const id of t.roleIds) snowflake(id);
-    if (t.controlsVersion !== undefined && t.controlsVersion !== 1) throw new Error('Controles de ticket inválidos.');
+    if (t.controlsVersion !== undefined && t.controlsVersion !== 1 && t.controlsVersion !== ticketControlsVersion) throw new Error('Controles de ticket inválidos.');
     if (t.participants !== undefined) {
       if (!Array.isArray(t.participants) || t.participants.length > 20) throw new Error('Participantes inválidos.');
       const people = new Set<string>();
       for (const p of t.participants) {
         snowflake(p.userId); snowflake(p.addedBy);
+        if (p.removalPendingBy !== undefined) snowflake(p.removalPendingBy);
         if (p.userId === t.ownerId || people.has(p.userId) || !Number.isFinite(p.addedAt) || (p.pending !== undefined && typeof p.pending !== 'boolean')) throw new Error('Participante inválido.');
         people.add(p.userId);
       }
@@ -89,7 +91,10 @@ function validateState(s: TicketState): void {
     text(t.subject, 100); text(t.description, 1800);
     if (!Number.isFinite(t.createdAt) || !['creating', 'open', 'closing', 'closed'].includes(t.status)) throw new Error('Ticket inválido.');
     if (t.status !== 'creating' && !t.channelId) throw new Error('Canal do ticket ausente.');
-    if (t.status !== 'closed') { if (owners.has(t.ownerId)) throw new Error('Ticket ativo duplicado.'); owners.add(t.ownerId); }
+    if (t.status === 'creating') {
+      if (ownersCreating.has(t.ownerId)) throw new Error('Abertura de ticket duplicada.');
+      ownersCreating.add(t.ownerId);
+    }
     if (t.reason !== undefined) text(t.reason, 500, 'Motivo', 0);
   }
 }

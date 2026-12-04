@@ -4,7 +4,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { ChannelType, Collection, MessageFlags, PermissionFlagsBits as P, PermissionsBitField, type Client, type GuildMember, type Interaction } from 'discord.js';
-import { departments, TicketStore, ticketDefaults, ticketSeed } from '../src/tickets/store.js';
+import { departments, TicketStore, ticketControlsVersion, ticketDefaults, ticketSeed } from '../src/tickets/store.js';
 import { Tickets, ticketControls, ticketOverwrites, ticketPanel, ticketStaff } from '../src/tickets/service.js';
 import { onInteraction, type Context } from '../src/commands/handler.js';
 import { hubOverwrites, hubTopic, findThread, threadName } from '../src/tickets/thread-hubs.js';
@@ -90,6 +90,12 @@ async function fixture(t: TestContext) {
           ch.permissionOverwrites.cache.set(userId, { id: userId, type: 1, allow: new PermissionsBitField(allow), deny: new PermissionsBitField(deny) });
           if (participantFailure === 'after') throw new Error('Timeout after permission update');
         },
+        delete: async (userId: string) => {
+          if (participantFailure === 'before') throw new Error('Permission update failed');
+          ch.overrides = ch.overrides.filter((o: any) => o.id !== userId);
+          ch.permissionOverwrites.cache.delete(userId);
+          if (participantFailure === 'after') throw new Error('Timeout after permission update');
+        },
       },
       memberIds: new Set([botId]),
       members: { add: async (user: string) => { if (failInvite) throw new Error('Member add temporarily failed'); ch.memberIds.add(user); }, fetch: async (user: string | object) => { if (typeof user !== 'string') return new Collection([...ch.memberIds].map((id: string) => [id, { id }])); if (!ch.memberIds.has(user)) throw new Error('Not a member'); return { id: user }; } },
@@ -106,6 +112,7 @@ async function fixture(t: TestContext) {
         fetchArchived: async () => ({ threads: channels.filter(c => c.type === ChannelType.PrivateThread && c.parentId === ch.id && c.archived), hasMore: false }),
       },
     };
+    ch.members.remove = async (userId: string) => { ch.memberIds.delete(userId); };
     ch.guild = channels.get(panelId)?.guild;
     channels.set(channelId, ch); return ch;
   }
@@ -330,13 +337,14 @@ test('botão chega aos tickets em andamento sem republicar mensagem nem alterar 
   const f = await fixture(t); const a = await f.tickets.open(ownerId, 'suporte', 'Ajuda', 'Descrição.');
   const ch = f.channels.get(a.channelId!)!, message = await ch.messages.fetch(a.messageId!);
   const content = message.content, embeds = structuredClone(message.embeds);
-  await f.store.transact(s => { delete s.tickets[0]!.controlsVersion; });
+  await f.store.transact(s => { s.tickets[0]!.controlsVersion = 1; });
   const sends = f.sends.length;
   await f.tickets.recover();
   assert.ok(message.components[0].components.some((c: any) => c.customId === `ticket:add:${a.id}`));
+  assert.ok(message.components[0].components.some((c: any) => c.customId === `ticket:remove:${a.id}`));
   assert.equal(message.content, content); assert.deepEqual(message.embeds, embeds);
   assert.equal(f.sends.length, sends);
-  assert.equal(f.store.snapshot().tickets[0]!.controlsVersion, 1);
+  assert.equal(f.store.snapshot().tickets[0]!.controlsVersion, ticketControlsVersion);
   const edits = f.edits.length;
   await f.tickets.recover(); assert.equal(f.edits.length, edits);
 });
@@ -350,8 +358,11 @@ test('convite em tópico privado mantém acesso restrito à conversa escolhida',
   assert.equal(f.channels.get(a.channelId!)!.permissionsFor(member).has(P.ViewChannel), true);
   assert.equal(f.channels.get(b.channelId!)!.permissionsFor(member).has(P.ViewChannel), false);
   assert.equal(f.channels.get(a.channelId!)!.invitable, false);
+  assert.equal(await f.tickets.removeParticipant(a.id, a.channelId!, staffId, outsiderId), true);
+  assert.equal(f.channels.get(a.channelId!)!.permissionsFor(member).has(P.ViewChannel), false);
   await f.tickets.close(a.id, a.channelId!, staffId, 'Fim');
   assert.equal(f.channels.get(a.channelId!)!.locked, true);
+  await assert.rejects(f.tickets.removeParticipant(a.id, a.channelId!, staffId, outsiderId), /em andamento/);
 });
 
 test('botão abre seletor privado e escolha passa pelo roteador com revalidação da equipe', async t => {
@@ -411,6 +422,60 @@ test('aberturas concorrentes e outro assunto não criam tickets duplicados', asy
   assert.equal(results.filter(r => r.status === 'fulfilled').length, 1); assert.equal(f.creates.length, 1);
   const old = await f.tickets.open(ownerId, 'bug', 'Outro', 'Outra descrição.');
   assert.equal(old.department, 'rp'); assert.equal(f.creates.length, 1);
+});
+test('equipe abre mais de um ticket e recupera a segunda abertura após reiniciar', async t => {
+  const f = await fixture(t);
+  const first = await f.tickets.open(staffId, 'suporte', 'Primeiro', 'Descrição.');
+  f.setUnknownCreate();
+  await assert.rejects(f.tickets.open(staffId, 'suporte', 'Segundo', 'Descrição.'));
+  const reopened = new TicketStore(f.dir); await reopened.init();
+  await new Tickets(f.client, guildId, reopened).recover();
+  const active = reopened.snapshot().tickets.filter(ticket => ticket.status === 'open');
+  assert.deepEqual(active.map(ticket => ticket.subject), ['Primeiro', 'Segundo']);
+  assert.equal(active[0]?.channelId, first.channelId);
+  assert.notEqual(active[1]?.channelId, first.channelId);
+  assert.equal(f.creates.length, 2);
+});
+test('seletor de remoção é privado, mostra só pessoas adicionadas e revalida a equipe', async t => {
+  const f = await fixture(t);
+  const a = await f.tickets.open(ownerId, 'suporte', 'Ajuda', 'Descrição.');
+  await f.tickets.addParticipant(a.id, a.channelId!, staffId, outsiderId);
+  const replies: any[] = [];
+  let selecting = false;
+  const i: any = { guildId, guild: f.guild, channelId: a.channelId, user: { id: staffId }, customId: `ticket:remove:${a.id}`, values: [outsiderId],
+    isChatInputCommand: () => false, isModalSubmit: () => false, isButton: () => !selecting, isStringSelectMenu: () => selecting, isUserSelectMenu: () => false, isRepliable: () => true,
+    deferReply: async (body: any) => { i.deferred = true; replies.push(body); }, deferUpdate: async () => { i.deferred = true; },
+    editReply: async (body: any) => { replies.push(body); }, followUp: async (body: any) => { replies.push(body); } };
+  const ctx = { tickets: f.tickets, env: { guildId } } as Context;
+  await onInteraction(i, ctx);
+  assert.equal(replies[0].flags, MessageFlags.Ephemeral);
+  const select = replies[1].components[0].toJSON().components[0];
+  assert.deepEqual(select.options.map((option: { value: string }) => option.value), [outsiderId]);
+  selecting = true; i.customId = select.custom_id;
+  f.members.get(staffId)!.roles.cache.clear();
+  await onInteraction(i, ctx);
+  assert.match(replies.at(-1).content, /restrita/);
+  f.members.get(staffId)!.roles.cache.set(roleId, {});
+  await onInteraction(i, ctx);
+  assert.match(replies.at(-1).content, /foi removido/);
+  const ch = f.channels.get(a.channelId!)!;
+  assert.equal(ch.permissionsFor(f.members.get(outsiderId)).has(P.ViewChannel), false);
+  assert.equal(ch.permissionsFor(f.members.get(ownerId)).has(P.ViewChannel), true);
+  assert.deepEqual(f.store.snapshot().tickets[0]!.participants, []);
+  assert.equal((await ch.messages.fetch(a.messageId!)).embeds[0].fields.some((field: { name: string }) => field.name === 'Pessoas adicionadas'), false);
+});
+test('remoção com resposta incerta não restaura o acesso ao fechar o ticket', async t => {
+  const f = await fixture(t);
+  const a = await f.tickets.open(ownerId, 'suporte', 'Ajuda', 'Descrição.');
+  await f.tickets.addParticipant(a.id, a.channelId!, staffId, outsiderId);
+  f.setParticipantFailure('after');
+  await assert.rejects(f.tickets.removeParticipant(a.id, a.channelId!, staffId, outsiderId));
+  assert.equal(f.store.snapshot().tickets[0]!.participants![0]!.removalPendingBy, staffId);
+  const reopened = new TicketStore(f.dir); await reopened.init();
+  await new Tickets(f.client, guildId, reopened).close(a.id, a.channelId!, staffId, 'Fim');
+  const ch = f.channels.get(a.channelId!)!;
+  assert.equal(ch.permissionsFor(f.members.get(outsiderId)).has(P.ViewChannel), false);
+  assert.deepEqual(reopened.snapshot().tickets[0]!.participants, []);
 });
 test('falta de disco antes da reserva impede criar qualquer canal', async t => {
   const f = await fixture(t); f.store.transact = async () => { throw new Error('disk full'); };

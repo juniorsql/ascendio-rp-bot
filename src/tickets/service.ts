@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { ActionRowBuilder, ButtonBuilder, ButtonStyle, ChannelType, ContainerBuilder, MessageFlags, PermissionFlagsBits as P, PermissionsBitField, SeparatorBuilder, StringSelectMenuBuilder, TextDisplayBuilder, type Client, type Guild, type GuildMember, type OverwriteResolvable, type TextChannel, type ThreadChannel } from 'discord.js';
 import { errorCode, log } from '../logs/logger.js';
 import { safeText, snowflake, text, UserError } from '../validation/input.js';
-import { departments, ticketLabels, TicketStore, validateTicketConfig, type Department, type Ticket, type TicketConfig } from './store.js';
+import { departments, ticketControlsVersion, ticketLabels, TicketStore, validateTicketConfig, type Department, type Ticket, type TicketConfig } from './store.js';
 import { accessRole, assertHub, ensureHubs, findThread, grantHubAccess, threadName } from './thread-hubs.js';
 import { assertNotificationChannel, ensureNotificationChannels, openingNotice } from './notifications.js';
 import { closedTicketRecord, isClosedTicketRecord } from './records.js';
@@ -31,6 +31,7 @@ export function ticketControls(t: Ticket) {
     new ButtonBuilder().setCustomId(`ticket:claim:${t.id}`).setLabel(t.claimedBy ? 'Atendimento assumido' : 'Assumir atendimento').setStyle(ButtonStyle.Primary).setDisabled(closed || !!t.claimedBy),
     new ButtonBuilder().setCustomId(`ticket:close:${t.id}`).setLabel(closed ? 'Atendimento encerrado' : 'Encerrar ticket').setStyle(ButtonStyle.Secondary).setDisabled(closed),
     new ButtonBuilder().setCustomId(`ticket:add:${t.id}`).setLabel('Adicionar pessoa').setEmoji('👤').setStyle(ButtonStyle.Secondary).setDisabled(closed),
+    new ButtonBuilder().setCustomId(`ticket:remove:${t.id}`).setLabel('Remover pessoa').setStyle(ButtonStyle.Secondary).setDisabled(closed),
   )];
 }
 export function ticketPanel(threads = false) {
@@ -39,7 +40,7 @@ export function ticketPanel(threads = false) {
     .addSeparatorComponents(new SeparatorBuilder().setDivider(true))
     .addTextDisplayComponents(new TextDisplayBuilder().setContent(`**Central de atendimento • Ascendio RP**\n\nPrecisa falar com a equipe? Escolha o assunto no menu abaixo e conte o que você precisa. Um ${threads ? 'tópico' : 'canal'} privado será aberto somente para você e os responsáveis pelo atendimento.\n\n📩 **Suporte** — Dúvidas e ajuda com o servidor.\n💎 **Doações** — Informações e atendimento sobre doações.\n📖 **Solicitar RP** — Pedidos e propostas de roleplay.\n⚠️ **Reportar bug** — Problemas técnicos e erros encontrados.`))
     .addSeparatorComponents(new SeparatorBuilder().setDivider(true))
-    .addTextDisplayComponents(new TextDisplayBuilder().setContent(`**Um atendimento por pessoa de cada vez.**\nDescreva sua solicitação com detalhes e aguarde a equipe. Não envie senhas ou tokens.${threads ? '\nAo encerrar, a conversa será arquivada, sem exclusão.' : ''}`));
+    .addTextDisplayComponents(new TextDisplayBuilder().setContent(`**Membros podem abrir um ticket por vez. A equipe de atendimento pode abrir mais de um.**\nDescreva sua solicitação com detalhes e aguarde a equipe. Não envie senhas ou tokens.${threads ? '\nAo encerrar, a conversa será arquivada, sem exclusão.' : ''}`));
   return {
     flags: MessageFlags.IsComponentsV2 as const,
     components: [card, new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(new StringSelectMenuBuilder().setCustomId('ticket:select').setPlaceholder('Selecione o assunto do atendimento').addOptions(...departments.map(d => ({ label: ticketLabels[d].label, value: d, emoji: ticketLabels[d].emoji, description: ticketLabels[d].description }))))],
@@ -175,7 +176,9 @@ export class Tickets {
       const owner = await this.member(ownerId);
       await this.checkConfig();
       const state = this.store.snapshot();
-      let t = state.tickets.find(t => t.ownerId === ownerId && t.status !== 'closed');
+      const staff = Object.values(state.config.routes).some(route => ticketStaff(owner, route));
+      const active = state.tickets.filter(t => t.ownerId === ownerId && t.status !== 'closed');
+      let t = active.find(t => t.status === 'creating') ?? (staff ? undefined : active[0]);
       if (t && t.status !== 'creating') {
         try {
           await this.channel(t.channelId!);
@@ -190,12 +193,15 @@ export class Tickets {
         }
       }
       if (!t) {
-        if (state.tickets.some(t => t.ownerId === ownerId && Date.now() - t.createdAt < 60_000)) throw new UserError('Aguarde um minuto antes de abrir outro ticket.');
-        if (state.tickets.filter(t => t.status !== 'closed').length >= 200) throw new UserError('A central atingiu o limite de atendimentos. Procure a administração.');
+        if (!staff && state.tickets.some(t => t.ownerId === ownerId && Date.now() - t.createdAt < 60_000)) throw new UserError('Aguarde um minuto antes de abrir outro ticket.');
         const route = state.config.routes[d];
         t = { id: randomUUID().replaceAll('-', '').slice(0, 20), ownerId, department: d, subject, description, categoryId: route.categoryId, roleIds: [...route.roleIds], createdAt: Date.now(), status: 'creating', ...(state.config.mode === 'thread' ? { kind: 'thread' as const, parentChannelId: route.parentChannelId } : {}), ...(state.config.mode === 'thread' && route.notificationChannelId ? { notificationStatus: 'pending' as const, notificationChannelId: route.notificationChannelId } : {}) };
         const reservation = t;
-        await this.store.transact(s => { if (s.tickets.some(t => t.ownerId === ownerId && t.status !== 'closed')) throw new UserError('Você já tem um ticket em andamento.'); s.tickets.push(reservation); });
+        await this.store.transact(s => {
+          if (s.tickets.some(t => t.ownerId === ownerId && (t.status === 'creating' || (!staff && t.status !== 'closed')))) throw new UserError('Você já tem um ticket em andamento.');
+          if (s.tickets.filter(t => t.status !== 'closed').length >= 200) throw new UserError('A central atingiu o limite de atendimentos. Procure a administração.');
+          s.tickets.push(reservation);
+        });
       }
       // A reserva sobrevive a erros REST e reinícios: o tópico é a chave de reconciliação.
       const guild = await this.guild();
@@ -233,10 +239,11 @@ export class Tickets {
       if (!t.messageId) {
         const recent = await ch.messages.fetch({ limit: 20 });
         const old = recent.find(m => m.author.id === this.client.user!.id && m.components.some(row => 'components' in row && row.components.some(c => 'customId' in c && c.customId === `ticket:close:${t!.id}`)));
+        if (old) await old.edit({ components: ticketControls(t) });
         const message = old ?? await ch.send({ ...introduction(t), nonce: t.id, enforceNonce: true });
         t.messageId = message.id;
       }
-      t.channelId = ch.id; t.status = 'open'; t.controlsVersion = 1;
+      t.channelId = ch.id; t.status = 'open'; t.controlsVersion = ticketControlsVersion;
       await this.store.transact(s => { Object.assign(s.tickets.find(r => r.id === t!.id)!, t); });
       log('ticket_opened', { userId: ownerId, channelId: ch.id });
       await this.notifyOpened(t.id);
@@ -309,6 +316,7 @@ export class Tickets {
       await this.member(userId);
       if (userId === ticket.ownerId || userId === actorId) throw new UserError('Essa pessoa já participa do atendimento.');
       const existing = ticket.participants?.find(p => p.userId === userId);
+      if (existing?.removalPendingBy) throw new UserError('A remoção dessa pessoa está em andamento. Tente novamente em instantes.');
       if (existing && !existing.pending) return false;
       if (!existing && (ticket.participants?.length ?? 0) >= 20) throw new UserError('Este atendimento já possui 20 pessoas adicionadas.');
       // Salva a autorização antes do Discord: um timeout pode ter aplicado o acesso.
@@ -325,7 +333,7 @@ export class Tickets {
   }
   private async completeParticipant(id: string, userId: string): Promise<void> {
     const saved = this.store.snapshot().tickets.find(t => t.id === id);
-    const participant = saved?.participants?.find(p => p.userId === userId && p.pending);
+    const participant = saved?.participants?.find(p => p.userId === userId && p.pending && !p.removalPendingBy);
     if (!saved || !participant || saved.status !== 'open') return;
     // Reconfere a equipe antes de completar convites interrompidos por falhas.
     const { ticket, channel } = await this.getAuthorized(id, saved.channelId!, participant.addedBy, true);
@@ -344,11 +352,60 @@ export class Tickets {
         MentionEveryone: false, CreatePublicThreads: false, CreatePrivateThreads: false, SendMessagesInThreads: false,
       }, { reason: `Participante adicionado ao ticket pela equipe (${participant.addedBy})` });
     } else throw new UserError('Canal de atendimento inválido.');
-    await this.store.transact(s => { delete s.tickets.find(t => t.id === id)!.participants!.find(p => p.userId === userId)!.pending; });
+    await this.store.transact(s => {
+      const t = s.tickets.find(t => t.id === id)!;
+      delete t.participants!.find(p => p.userId === userId)!.pending;
+      delete t.controlsVersion;
+    });
     log('ticket_participant_added', { userId, channelId: channel.id, action: `addedBy:${participant.addedBy}` });
+    await this.refreshTicketCard(id, channel);
+  }
+  async removeParticipant(id: string, channelId: string, actorId: string, userId: string): Promise<boolean> {
+    snowflake(userId, 'Pessoa');
+    return this.exclusive(`ticket:${id}`, async () => {
+      const { ticket, channel } = await this.getAuthorized(id, channelId, actorId, true);
+      if (ticket.status !== 'open') throw new UserError('Só é possível remover pessoas de um atendimento em andamento.');
+      const participant = ticket.participants?.find(p => p.userId === userId);
+      if (!participant) return false;
+      if (!participant.removalPendingBy) {
+        await this.store.transact(s => { s.tickets.find(t => t.id === id)!.participants!.find(p => p.userId === userId)!.removalPendingBy = actorId; });
+      }
+      await this.completeParticipantRemoval(id, channel, userId);
+      await this.refreshTicketCard(id, channel);
+      return true;
+    });
+  }
+  private async completeParticipantRemoval(id: string, channel: TextChannel | ThreadChannel, userId: string): Promise<void> {
+    const t = this.store.snapshot().tickets.find(item => item.id === id);
+    const removedBy = t?.participants?.find(p => p.userId === userId)?.removalPendingBy;
+    if (!t || t.status !== 'open' || !removedBy) return;
+    const reason = `Acesso de participante removido pela equipe (${removedBy})`;
+    if (channel.type === ChannelType.PrivateThread) {
+      if (t.kind !== 'thread' || channel.parentId !== t.parentChannelId) throw new UserError('Tópico de atendimento inválido.');
+      if (channel.archived) await channel.setArchived(false, reason);
+      try { await channel.members.remove(userId, reason); }
+      catch (error) { if ((error as { code?: number }).code !== 10007) throw error; }
+    } else if (channel.type === ChannelType.GuildText) {
+      if (t.kind === 'thread') throw new UserError('Canal de atendimento inválido.');
+      if (channel.permissionOverwrites.cache.has(userId)) await channel.permissionOverwrites.delete(userId, reason);
+    } else throw new UserError('Canal de atendimento inválido.');
+    await this.store.transact(s => {
+      const current = s.tickets.find(item => item.id === id)!;
+      current.participants = current.participants!.filter(p => p.userId !== userId);
+      delete current.controlsVersion;
+    });
+    log('ticket_participant_removed', { userId, channelId: channel.id, action: `removedBy:${removedBy}` });
+  }
+  private async refreshTicketCard(id: string, channel: TextChannel | ThreadChannel): Promise<void> {
     try {
-      const updated = this.store.snapshot().tickets.find(t => t.id === id)!;
-      if (updated.messageId) await (await channel.messages.fetch(updated.messageId)).edit(introduction(updated));
+      const current = this.store.snapshot().tickets.find(t => t.id === id)!;
+      if (current.status !== 'open' || !current.messageId || current.controlsVersion === ticketControlsVersion) return;
+      const message = await channel.messages.fetch(current.messageId);
+      if (message.author.id !== this.client.user!.id) throw new UserError('Os controles do ticket não pertencem a este bot.');
+      const { components, embeds } = introduction(current);
+      await message.edit({ components, embeds, allowedMentions: none });
+      await this.store.transact(s => { s.tickets.find(t => t.id === id)!.controlsVersion = ticketControlsVersion; });
+      log('ticket_controls_updated', { channelId: channel.id, messageId: message.id });
     } catch (error) { log('ticket_participant_card_pending', { channelId: channel.id, code: errorCode(error) }, 'warn'); }
   }
   async claim(id: string, channelId: string, actorId: string): Promise<void> {
@@ -368,10 +425,15 @@ export class Tickets {
   }
   async close(id: string, channelId: string, actorId: string, reason: string): Promise<void> {
     return this.exclusive(`ticket:${id}`, async () => {
-      const { ticket } = await this.getAuthorized(id, channelId, actorId, true);
+      const { ticket, channel } = await this.getAuthorized(id, channelId, actorId, true);
       if (ticket.status === 'closed') return;
       reason = text(reason, 500, 'Motivo', 0) || 'Atendimento concluído.';
-      if (ticket.status !== 'closing') await this.store.transact(s => { Object.assign(s.tickets.find(t => t.id === id)!, { status: 'closing', closedBy: actorId, closedAt: Date.now(), reason }); });
+      if (ticket.status !== 'closing') {
+        for (const participant of ticket.participants ?? []) {
+          if (participant.removalPendingBy) await this.completeParticipantRemoval(id, channel, participant.userId);
+        }
+        await this.store.transact(s => { Object.assign(s.tickets.find(t => t.id === id)!, { status: 'closing', closedBy: actorId, closedAt: Date.now(), reason }); });
+      }
       await this.finishClose(id);
     });
   }
@@ -432,24 +494,17 @@ export class Tickets {
     }
     for (const t of this.store.snapshot().tickets.filter(t => t.status === 'open' && ['pending', 'sending'].includes(t.notificationStatus ?? ''))) await this.notifyOpened(t.id);
     for (const t of this.store.snapshot().tickets.filter(t => t.status === 'open')) {
-      for (const p of t.participants?.filter(p => p.pending) ?? []) {
-        try { await this.exclusive(`ticket:${t.id}`, () => this.completeParticipant(t.id, p.userId)); }
-        catch (error) { log('ticket_participant_pending', { channelId: t.channelId, code: errorCode(error) }, 'warn'); }
-      }
-      if (!t.controlsVersion && t.messageId) {
+      for (const p of t.participants?.filter(p => p.pending || p.removalPendingBy) ?? []) {
         try {
           await this.exclusive(`ticket:${t.id}`, async () => {
-            const current = this.store.snapshot().tickets.find(item => item.id === t.id)!;
-            if (current.status !== 'open' || current.controlsVersion) return;
-            const ch = await this.channel(current.channelId!);
-            const message = await ch.messages.fetch(current.messageId!);
-            if (message.author.id !== this.client.user!.id) throw new UserError('Os controles do ticket não pertencem a este bot.');
-            await message.edit({ components: ticketControls(current) });
-            await this.store.transact(s => { s.tickets.find(item => item.id === t.id)!.controlsVersion = 1; });
-            log('ticket_controls_updated', { channelId: ch.id, messageId: message.id });
+            if (p.removalPendingBy) await this.completeParticipantRemoval(t.id, await this.channel(t.channelId!), p.userId);
+            else await this.completeParticipant(t.id, p.userId);
           });
-        } catch (error) { log('ticket_controls_update_failed', { channelId: t.channelId, code: errorCode(error) }, 'warn'); }
+        } catch (error) { log('ticket_participant_pending', { channelId: t.channelId, code: errorCode(error) }, 'warn'); }
       }
+      if (!t.messageId || (t.controlsVersion === ticketControlsVersion && !t.participants?.some(p => p.removalPendingBy))) continue;
+      try { await this.exclusive(`ticket:${t.id}`, async () => this.refreshTicketCard(t.id, await this.channel(t.channelId!))); }
+      catch (error) { log('ticket_controls_update_failed', { channelId: t.channelId, code: errorCode(error) }, 'warn'); }
     }
   }
 }
