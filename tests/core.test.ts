@@ -80,6 +80,10 @@ test('publicação com imagem no topo usa somente componentes e menção coletiv
   const notified = publicationOptions(d, 'banner-nonce-2');
   assert.equal((notified.components![0] as { toJSON(): any }).toJSON().content, '@everyone');
   assert.deepEqual(notified.allowedMentions?.parse, ['everyone']);
+  d.notifyUserIds = [ownerId];
+  const withPerson = publicationOptions(d, 'banner-nonce-3');
+  assert.equal((withPerson.components![0] as { toJSON(): any }).toJSON().content, `@everyone <@${ownerId}>`);
+  assert.deepEqual(withPerson.allowedMentions, { parse: ['everyone'], users: [ownerId], roles: [], repliedUser: false });
 });
 
 test('posição da imagem faz parte da deduplicação e ativar everyone não muda a chave', () => {
@@ -87,6 +91,7 @@ test('posição da imagem faz parte da deduplicação e ativar everyone não mud
   a.layoutV2 = true; a.post = { kind: 'comunicado', title: 'Convocação', description: 'Encontro.', image: '', thumbnail: '', fields: [], imagePosition: 'top' };
   assert.notEqual(fingerprint(a), fingerprint(b));
   const top = fingerprint(a); a.notifyEveryone = true; assert.equal(fingerprint(a), top);
+  a.notifyUserIds = [ownerId]; assert.equal(fingerprint(a), top);
   a.post.imagePosition = 'bottom'; assert.notEqual(fingerprint(a), top);
 });
 

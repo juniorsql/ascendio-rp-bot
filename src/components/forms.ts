@@ -1,6 +1,6 @@
-import { ActionRowBuilder, ButtonBuilder, ButtonStyle, FileUploadBuilder, LabelBuilder, ModalBuilder, StringSelectMenuBuilder, TextInputBuilder, TextInputStyle } from 'discord.js';
+import { ActionRowBuilder, ButtonBuilder, ButtonStyle, FileUploadBuilder, LabelBuilder, ModalBuilder, StringSelectMenuBuilder, TextInputBuilder, TextInputStyle, UserSelectMenuBuilder } from 'discord.js';
 import { palette } from '../config/defaults.js';
-import type { Draft } from '../services/drafts.js';
+import { maxPublicationMentions, type Draft } from '../services/drafts.js';
 import { linkRows } from './link-buttons.js';
 export interface Input { id: string; label: string; value?: string; max: number; required?: boolean; paragraph?: boolean; placeholder?: string }
 export function form(id: string, title: string, inputs: Input[]): ModalBuilder {
@@ -28,9 +28,10 @@ export function controls(draft: Draft) {
     new ButtonBuilder().setCustomId(`cancel:${draft.id}`).setLabel('Cancelar').setStyle(ButtonStyle.Secondary),
     new ButtonBuilder().setCustomId(`notify:${draft.id}`).setLabel(draft.notifyEveryone ? 'Desativar @everyone' : 'Ativar @everyone').setStyle(draft.notifyEveryone ? ButtonStyle.Primary : ButtonStyle.Secondary),
   );
+  const markPeople = new ButtonBuilder().setCustomId(`people:${draft.id}`).setLabel('Marcar pessoas').setStyle(ButtonStyle.Secondary);
   if (draft.post) row.addComponents(new ButtonBuilder().setCustomId(`edit:${draft.id}`).setLabel('Editar conteúdo').setStyle(ButtonStyle.Primary));
   row.addComponents(new ButtonBuilder().setCustomId(`links:${draft.id}`).setLabel('Botões de URL').setStyle(ButtonStyle.Secondary));
-  if (!draft.post) return [row, ...linkRows(draft.links)];
+  if (!draft.post) return [row.addComponents(markPeople), ...linkRows(draft.links)];
   const theme = new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(new StringSelectMenuBuilder().setCustomId(`theme:${draft.id}`).setPlaceholder('Escolher cor temática')
     .addOptions(Object.entries(palette).map(([name, value]) => ({ label: name[0]!.toUpperCase() + name.slice(1), value: String(value) }))));
   const imagePosition = new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(new StringSelectMenuBuilder().setCustomId(`layout:${draft.id}`).setPlaceholder('Posição da imagem')
@@ -40,8 +41,15 @@ export function controls(draft: Draft) {
     new ButtonBuilder().setCustomId(`closing:${draft.id}`).setLabel(draft.post.closingText ? 'Editar separador final' : 'Separador final').setStyle(ButtonStyle.Secondary),
     new ButtonBuilder().setCustomId(`video:${draft.id}`).setLabel(draft.video ? 'Editar vídeo' : 'Adicionar vídeo').setStyle(ButtonStyle.Secondary),
     new ButtonBuilder().setCustomId(`youtube:${draft.id}`).setLabel(draft.youtube ? 'Editar YouTube' : 'YouTube').setStyle(ButtonStyle.Secondary),
+    markPeople,
   );
   return [row, theme, imagePosition, closing, ...linkRows(draft.links)];
+}
+export function peopleForm(draft: Draft): ModalBuilder {
+  const people = new UserSelectMenuBuilder().setCustomId('members').setPlaceholder('Pesquise pelo nome no Discord')
+    .setMinValues(0).setMaxValues(maxPublicationMentions).setRequired(false).setDefaultUsers(draft.notifyUserIds);
+  return new ModalBuilder().setCustomId(`people:edit:${draft.id}`).setTitle('Marcar pessoas na publicação')
+    .addLabelComponents(new LabelBuilder().setLabel('Quem deve receber a menção?').setDescription('Deixe vazio para limpar a seleção.').setUserSelectMenuComponent(people));
 }
 export function youtubeForm(draft: Draft): ModalBuilder {
   return form(`youtube:edit:${draft.id}`, 'Vídeo do YouTube', [{

@@ -2,10 +2,10 @@ import { AttachmentBuilder, MessageFlags, PermissionFlagsBits, TextDisplayBuilde
 import type { Env } from '../config/env.js';
 import { showDepartures } from '../events/departures.js';
 import { kinds, palette, type Kind } from '../config/defaults.js';
-import { controls, form, postForm, linkForm, closingForm, videoForm, youtubeForm } from '../components/forms.js';
+import { controls, form, postForm, linkForm, closingForm, videoForm, youtubeForm, peopleForm } from '../components/forms.js';
 import { errorCode, log } from '../logs/logger.js';
-import { Drafts, publish, publicationOptions, type Draft } from '../services/drafts.js';
-import { authorized, target, assertEveryonePermissions } from '../services/discord.js';
+import { Drafts, maxPublicationMentions, publish, publicationAuditAction, publicationOptions, type Draft } from '../services/drafts.js';
+import { authorized, target, assertEveryonePermissions, assertMentionRecipients } from '../services/discord.js';
 import type { Store } from '../services/store.js';
 import { postEmbed, rulesEmbeds, welcomeEmbed, type Post } from '../templates/embeds.js';
 import { color, fields, imageUrl, safeText, text, urlButtons, UserError } from '../validation/input.js';
@@ -52,7 +52,8 @@ async function changed(ctx: Context, userId: string, action: string, mutate: (co
 }
 function preview(d: Draft) {
   const notification = d.notifyEveryone ? '**@everyone ATIVADO:** ao clicar em Publicar, a mensagem mencionará todos no canal de destino.' : 'Notificação @everyone: desativada.';
-  const content = `**PRÉVIA PRIVADA** • Destino: <#${d.channelId}>\n${notification}\nBotões de URL: ${d.links.length}/5. Confira o conteúdo antes de publicar. Expira em 15 minutos a partir da criação.`;
+  const people = d.notifyUserIds.length ? `\nPessoas marcadas: ${d.notifyUserIds.map(id => `<@${id}>`).join(' ')}` : '';
+  const content = `**PRÉVIA PRIVADA** • Destino: <#${d.channelId}>\n${notification}${people}\nBotões de URL: ${d.links.length}/5. Confira o conteúdo antes de publicar. Expira em 15 minutos a partir da criação.`;
   if (d.layoutV2) return { content: null, embeds: [], flags: MessageFlags.IsComponentsV2 as const, components: [new TextDisplayBuilder().setContent(content), publicationCard(d.embeds, d.post?.imagePosition ?? 'bottom', content, d.post?.closingText, d.video?.url, d.youtube), ...controls(d)], allowedMentions: none };
   return { content, embeds: d.embeds, components: controls(d), allowedMentions: none };
 }
@@ -162,6 +163,20 @@ async function handle(i: Interaction, ctx: Context) {
   }
   if (i.isModalSubmit()) {
     if (i.customId.startsWith('cfg:')) return configModal(i, ctx);
+    if (i.customId.startsWith('people:edit:')) {
+      const draft = ctx.drafts.get(i.customId.slice('people:edit:'.length), i.user.id, ctx.env.guildId);
+      const notifyUserIds = [...(i.fields.getSelectedUsers('members')?.keys() ?? [])];
+      if (notifyUserIds.length > maxPublicationMentions) throw new UserError(`Selecione até ${maxPublicationMentions} pessoas.`);
+      draft.busy = true;
+      try {
+        if (i.isFromMessage()) await i.deferUpdate(); else await i.deferReply({ flags: MessageFlags.Ephemeral });
+        const channel = await destination(i, ctx, draft.channelId);
+        await assertMentionRecipients(channel, notifyUserIds);
+        const reply = await i.editReply(preview({ ...draft, notifyUserIds }));
+        draft.notifyUserIds = notifyUserIds;
+        return reply;
+      } finally { draft.busy = false; }
+    }
     if (i.customId.startsWith('youtube:edit:')) {
       const draft = ctx.drafts.get(i.customId.slice('youtube:edit:'.length), i.user.id, ctx.env.guildId);
       if (!draft.post) throw new UserError('Use o YouTube em uma publicação personalizada.');
@@ -238,6 +253,7 @@ async function handle(i: Interaction, ctx: Context) {
   }
   const [action, id] = i.customId.split(':');
   const draft = ctx.drafts.get(id!, i.user.id, ctx.env.guildId);
+  if (i.isButton() && action === 'people') return i.showModal(peopleForm(draft));
   if (i.isButton() && action === 'youtube' && draft.post) return i.showModal(youtubeForm(draft));
   if (i.isButton() && action === 'video' && draft.post) return i.showModal(videoForm(draft));
   if (i.isButton() && action === 'closing' && draft.post) return i.showModal(closingForm(draft));
@@ -274,10 +290,11 @@ async function handle(i: Interaction, ctx: Context) {
         ch = await destination(i, ctx, draft.channelId);
       }
       if (draft.notifyEveryone) await assertEveryonePermissions(ch, await currentMember(i, ctx));
+      await assertMentionRecipients(ch, draft.notifyUserIds);
       draft.busy = false;
       const messageId = await publish(draft, ctx.store, (_embeds, nonce) => ch.send(publicationOptions(draft, nonce, video)));
       ctx.drafts.remove(draft.id);
-      await audit(ctx, i.user.id, draft.notifyEveryone ? 'publication_sent_everyone' : 'publication_sent', ch.id, messageId);
+      await audit(ctx, i.user.id, publicationAuditAction(draft), ch.id, messageId);
       return i.editReply(completedPreview(draft, `Publicação enviada: https://discord.com/channels/${ctx.env.guildId}/${ch.id}/${messageId}`));
     } finally {
       if (holdsVideoSlot) videoPublicationInProgress = false;

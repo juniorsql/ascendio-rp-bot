@@ -166,7 +166,9 @@ A notificação começa **desativada em toda nova prévia**. Clique em **Ativar 
 
 Além da autorização para publicar, **o autor e o bot precisam de Mencionar todos no canal de destino**. Essa permissão é verificada na ativação e novamente na confirmação. A falta da permissão impede a publicação com menção, sem descartá-la silenciosamente. Para publicar sem notificar, desative a opção e confirme novamente. O Discord pode limitar notificações conforme as configurações dos membros.
 
-Digitar `@everyone` no título ou conteúdo continua sem gerar notificação: somente o botão habilita o envio explícito. Menções a outros usuários/cargos e `@here` não são liberadas. Ativar a opção não contorna a deduplicação de um anúncio já enviado. Publicações confirmadas com notificação são identificadas como `publication_sent_everyone` no histórico e no canal de logs.
+Use **Marcar pessoas** na prévia para pesquisar e escolher membros com acesso ao canal de destino. As pessoas escolhidas aparecem na prévia e recebem a menção na publicação. Para limpar a seleção, abra o botão novamente, retire as pessoas e envie o formulário.
+
+Os controles de notificação da prévia determinam as menções enviadas ao publicar. A deduplicação usa o conteúdo do anúncio. O histórico e o canal de logs registram `publication_sent_everyone` para menção coletiva e `publication_sent_users` para menções individuais.
 
 Limites são verificados antes do envio: até dez embeds e 6.000 caracteres somados por mensagem, título de 256, descrição de 4.096 e limites dos campos. O formulário usa descrição de até 4.000; o regulamento limita cada categoria a 500 caracteres para caber em uma única mensagem. [Limites oficiais](https://docs.discord.com/developers/resources/message#embed-object).
 
@@ -179,7 +181,7 @@ Limites são verificados antes do envio: até dez embeds e 6.000 caracteres soma
 
 Os slash commands de publicação têm permissão padrão **Gerenciar mensagens**. Se quiser publicadores autorizados por cargo sem essa permissão ampla, um administrador deve também liberar esses comandos para o cargo em **Configurações do servidor → Integrações → Ascendio RP → Comandos**. A lista de cargos do bot, isoladamente, não muda a visibilidade dos comandos no Discord. Liberar a visibilidade não remove as verificações internas. Não libere `/configurar` a publicadores.
 
-Menções de usuário/cargo e `@everyone`/`@here` digitadas nos embeds são neutralizadas. Todos os envios usam `allowedMentions` restritivo; a única exceção nas publicações é o `@everyone` adicionado pelo botão, com as permissões e a confirmação descritas acima. Boas-vindas permite mencionar exclusivamente o novo membro. Entradas de outros bots são ignoradas.
+Todos os envios usam `allowedMentions` restritivo. Nas publicações, somente os controles da prévia ativam menções de membros ou `@everyone`. Boas-vindas permite mencionar exclusivamente o novo membro. Entradas de outros bots são ignoradas.
 
 ## 5. GitHub
 

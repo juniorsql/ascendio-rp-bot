@@ -18,3 +18,15 @@ export async function assertEveryonePermissions(channel: Awaited<ReturnType<type
   const me = await channel.guild.members.fetchMe({ force: true });
   if (!channel.permissionsFor(me)?.has(PermissionFlagsBits.MentionEveryone)) throw new UserError('O bot precisa da permissão Mencionar todos no canal de destino para publicar com @everyone.');
 }
+export async function assertMentionRecipients(channel: Awaited<ReturnType<typeof target>>, userIds: string[]): Promise<void> {
+  const results = await Promise.allSettled(userIds.map(id => channel.guild.members.fetch({ user: id, force: true })));
+  for (const result of results) {
+    if (result.status === 'rejected') {
+      if (String(result.reason?.code) === '10007') throw new UserError('Uma das pessoas marcadas saiu do servidor. Atualize a seleção.');
+      throw result.reason;
+    }
+    if (result.value.user.bot || !channel.permissionsFor(result.value)?.has(PermissionFlagsBits.ViewChannel)) {
+      throw new UserError('Selecione apenas pessoas com acesso ao canal de destino.');
+    }
+  }
+}

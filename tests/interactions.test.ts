@@ -44,6 +44,43 @@ async function setup(t: { after: (fn: () => Promise<void>) => void }) {
     botChannelBits = base | (bot ? PermissionFlagsBits.MentionEveryone : 0n);
   } };
 }
+test('prévia marca pessoas selecionadas e confirma o acesso ao destino antes de publicar', async t => {
+  const f = await setup(t);
+  const chosenId = '523456789012345678', unselectedId = '623456789012345678';
+  const draft = f.ctx.drafts.create({ ownerId: userId, guildId, channelId, embeds: [{ title: 'Aviso', description: `<@${unselectedId}> @everyone` }] });
+  const fetchMember = f.channel.guild.members.fetch;
+  f.channel.guild.members.fetch = async (request?: { user: string }) => request?.user === chosenId
+    ? { ...f.member, id: chosenId, user: { bot: false } } : fetchMember();
+  const originalPermissions = f.channel.permissionsFor;
+  let recipientCanView = true;
+  f.channel.permissionsFor = who => !recipientCanView && who?.id === chosenId ? new PermissionsBitField(0n) : originalPermissions(who);
+  f.setMentionPermissions(false, false);
+  const pressPeople = () => onInteraction(f.interaction('button', { customId: `people:${draft.id}` }), f.ctx);
+  const selectPeople = (ids: string[]) => onInteraction(f.interaction('modal', { customId: `people:edit:${draft.id}`, isFromMessage: () => true,
+    fields: { getSelectedUsers: () => ids.length ? new Map(ids.map(id => [id, {}])) : null } }), f.ctx);
+  const confirm = () => onInteraction(f.interaction('button', { customId: `confirm:${draft.id}` }), f.ctx);
+  await pressPeople();
+  assert.equal(f.replies.at(-1).components[0].component.type, 5);
+  await selectPeople([chosenId]);
+  assert.ok(f.replies.at(-1).content.includes(`<@${chosenId}>`));
+  assert.deepEqual(f.replies.at(-1).allowedMentions.parse, []);
+  assert.equal(f.sent.length, 0);
+  await pressPeople();
+  assert.deepEqual(f.replies.at(-1).components[0].component.default_values, [{ id: chosenId, type: 'user' }]);
+  await selectPeople([]);
+  assert.deepEqual(draft.notifyUserIds, []);
+  await selectPeople([chosenId]);
+  recipientCanView = false;
+  await confirm();
+  assert.match(f.replies.at(-1).content, /acesso ao canal de destino/);
+  assert.equal(f.sent.length, 0);
+  assert.equal(f.ctx.store.snapshot().receipts.length, 0);
+  recipientCanView = true;
+  await confirm();
+  assert.equal(f.sent[0].content, `<@${chosenId}>`);
+  assert.deepEqual(f.sent[0].allowedMentions, { parse: [], users: [chosenId], roles: [], repliedUser: false });
+  assert.equal(f.ctx.store.snapshot().audit.at(-1)?.action, 'publication_sent_users');
+});
 test('saídas persistem e o comando entrega o registro apenas ao dono, em resposta privada', async t => {
   const f = await setup(t);
   const memberId = '523456789012345678';
