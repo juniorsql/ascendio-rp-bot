@@ -2,7 +2,9 @@
 
 ## Adicionar pessoas ao atendimento
 
-O botão **Adicionar pessoa** aparece nos tickets abertos, inclusive nos atendimentos existentes após a atualização. Somente a equipe do setor ou um administrador que tenha acesso ao ticket pode usá-lo. O seletor é privado e permite pesquisar uma pessoa do servidor por vez. A autorização é conferida novamente ao selecionar.
+Para ativar **Denúncia**, configure em `TICKETS_CONFIG.routes.denuncia` a categoria privada (`categoryId`), os três IDs de CEO, Coordenador e Administrador (`roleIds`) e um canal de registros privado da mesma categoria (`logChannelId`). O bot lê essa rota também ao reiniciar com um índice existente. Negue Ver canal a @everyone e permita somente aos três cargos e ao bot. O denunciante vê seu próprio canal. O dono e contas com permissão global de administrador têm acesso pelo Discord. A denúncia usa canal individual, não aceita convidados e mantém o acesso restrito depois do encerramento. O registro nunca vai para os logs gerais.
+
+O botão **Adicionar pessoa** aparece nos tickets comuns abertos, inclusive nos atendimentos existentes após a atualização. Somente a equipe do setor ou um administrador que tenha acesso ao ticket pode usá-lo. O seletor é privado e permite pesquisar uma pessoa do servidor por vez. A autorização é conferida novamente ao selecionar.
 
 A pessoa adicionada pode ler o histórico e conversar naquele ticket. Não recebe cargo de equipe nem pode assumir, encerrar ou adicionar outras pessoas por esse convite. Ao encerrar um canal, mantém acesso somente para leitura; em tópicos antigos, o bloqueio do tópico impede novas mensagens. Não são enviadas mensagens diretas ou notificações de menção.
 
@@ -18,7 +20,7 @@ Os encerramentos são registrados em um card com solicitante, setor, assunto, re
 
 Por escolha do responsável, a versão 1.3.3 restaura o modo tradicional: cada nova abertura cria um canal privado na categoria do setor. O aviso menciona a equipe dentro do próprio ticket, sem depender de um canal separado de avisos. No Ascendios RP: Suporte menciona Suporte, Solicitar RP menciona Storytelling e Doações menciona somente o proprietário, sem mencionar o cargo CEO ou Coordenador. Bugs mantém a equipe técnica já configurada. Administradores do Discord conservam acesso inerente.
 
-Ao encerrar, o canal fica somente para leitura e vai para Tickets Fechados; o registro privado inclui o link do histórico. Se a categoria atingir 50 canais, o atendimento é encerrado e registrado, mas permanece na categoria de origem. Não existe exclusão automática. Um atendimento ativo por membro e o intervalo de um minuto continuam valendo.
+Ao encerrar, o canal fica somente para leitura e vai para Tickets Fechados; o registro privado inclui o link do histórico. Se a categoria atingir 50 canais, o atendimento é encerrado e registrado, mas permanece na categoria de origem. Não existe exclusão automática. O limite de um atendimento ativo e o intervalo de um minuto valem por jogador e por tipo. A equipe mantém a exceção nos setores comuns.
 
 `/ticket tradicional` ativa esse modo e atualiza o mesmo painel. Tickets e tópicos existentes mantêm seus IDs e seu funcionamento anterior, inclusive o encerramento de um tópico já aberto. As centrais antigas e os arquivos não são removidos. O modo é persistido e não volta a tópicos por causa de um antigo `TICKETS_USE_THREADS=true`.
 
@@ -50,7 +52,7 @@ Referências: [tópicos, privacidade e arquivamento](https://docs.discord.com/de
 
 ## Compatibilidade com tickets antigos em canais
 
-O painel próprio tem quatro assuntos: Suporte, Doações, Solicitar RP e Reportar bug. O solicitante preenche assunto e descrição em um formulário e recebe um link privado para o canal criado. Existe um ticket ativo por membro e um intervalo mínimo de um minuto entre aberturas. Bots não abrem nem assumem tickets.
+O painel oferece Suporte, Doações, Solicitar RP, Reportar bug e, quando configurada, Denúncia. O solicitante preenche assunto e descrição em um formulário e recebe um link privado para o canal criado. Um jogador pode abrir tickets de tipos diferentes ao mesmo tempo. Bots não abrem nem assumem tickets.
 
 Cada canal contém somente sobrescritas explícitas de @everyone (sem acesso), solicitante, bot e cargos responsáveis pelo departamento. Administradores do Discord continuam tendo o acesso inerente à permissão Administrator. Não se herdam os acessos genéricos da categoria. As permissões do membro são consultadas novamente a cada ação; possuir Gerenciar mensagens ou ser publicador não concede acesso ao atendimento.
 

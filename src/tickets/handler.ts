@@ -58,6 +58,7 @@ export async function ticketInteraction(i: Interaction, ctx: Context): Promise<v
       await tickets.store.transact(s => { if (s.config.panelChannelId !== panelChannelId) delete s.panelMessageId; Object.assign(s.config, { panelChannelId, logChannelId, closedCategoryId }); });
     } else if (sub === 'equipe') {
       const d = department(i.options.getString('tipo', true));
+      if (d === 'denuncia') throw new UserError('A equipe de denúncias é definida na configuração restrita do bot.');
       const categoryId = i.options.getChannel('categoria', true).id;
       const role = i.options.getRole('cargo', true);
       if (role.id === i.guildId || role.managed) throw new UserError('Escolha um cargo próprio da equipe.');
@@ -71,11 +72,17 @@ export async function ticketInteraction(i: Interaction, ctx: Context): Promise<v
     return void await i.editReply('Configuração salva. Use /ticket painel para validar os acessos e atualizar o painel.');
   }
   if (i.isStringSelectMenu() && i.customId === 'ticket:select') {
-    await tickets.assertPanelAccess(i.user.id, i.channelId, i.message.id);
+    const member = await tickets.assertPanelAccess(i.user.id, i.channelId, i.message.id);
     const d = department(i.values[0] ?? '');
+    if (!tickets.canOpenMultiple(member, d)) {
+      const current = tickets.store.snapshot().tickets.find(t => t.department === d && t.ownerId === i.user.id && t.status === 'open');
+      if (current?.channelId && i.guild.channels?.cache.has(current.channelId)) {
+        return void await i.reply({ content: `Você já tem um ticket desse tipo em <#${current.channelId}>. Continue por lá.`, flags: MessageFlags.Ephemeral });
+      }
+    }
     return void await i.showModal(form(`ticket:open:${d}:${i.message.id}`, ticketLabels[d].label, [
       { id: 'subject', label: 'Assunto', max: 100 },
-      { id: 'description', label: 'Descreva o que você precisa', max: 1800, paragraph: true },
+      { id: 'description', label: d === 'denuncia' ? 'O que aconteceu, quando e com quem?' : 'Descreva o que você precisa', max: 1800, paragraph: true },
     ]));
   }
   if (i.isUserSelectMenu() && i.customId.startsWith('ticket:invite:')) {
@@ -112,6 +119,7 @@ export async function ticketInteraction(i: Interaction, ctx: Context): Promise<v
     if (action === 'add') {
       await i.deferReply({ flags: MessageFlags.Ephemeral });
       const { ticket } = await tickets.getAuthorized(id ?? '', i.channelId, i.user.id, true);
+      if (ticket.department === 'denuncia') throw new UserError('Denúncias não permitem convidados.');
       if (ticket.status !== 'open') throw new UserError('Só é possível adicionar pessoas a um atendimento em andamento.');
       return void await i.editReply({ content: 'Escolha quem deve participar deste ticket. A pessoa terá acesso às mensagens anteriores e poderá conversar neste atendimento.',
         components: [new ActionRowBuilder<UserSelectMenuBuilder>().addComponents(new UserSelectMenuBuilder().setCustomId(`ticket:invite:${ticket.id}:${i.user.id}`).setPlaceholder('Pesquisar uma pessoa do servidor').setMinValues(1).setMaxValues(1))], allowedMentions: { parse: [] } });
@@ -119,6 +127,7 @@ export async function ticketInteraction(i: Interaction, ctx: Context): Promise<v
     if (action === 'remove') {
       await i.deferReply({ flags: MessageFlags.Ephemeral });
       const { ticket } = await tickets.getAuthorized(id ?? '', i.channelId, i.user.id, true);
+      if (ticket.department === 'denuncia') throw new UserError('Denúncias não permitem convidados.');
       if (ticket.status !== 'open') throw new UserError('Só é possível remover pessoas de um atendimento em andamento.');
       const participants = ticket.participants ?? [];
       if (!participants.length) return void await i.editReply('Este ticket ainda não tem pessoas adicionadas.');

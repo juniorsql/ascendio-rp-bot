@@ -3,17 +3,18 @@ import { join } from 'node:path';
 import { snowflake, text, UserError } from '../validation/input.js';
 
 export const departments = ['suporte', 'doacoes', 'rp', 'bug'] as const;
-export type Department = typeof departments[number];
+export type Department = typeof departments[number] | 'denuncia';
 export const ticketLabels: Record<Department, { label: string; emoji: string; description: string }> = {
   suporte: { label: 'Suporte', emoji: '📩', description: 'Dúvidas e ajuda com o servidor' },
   doacoes: { label: 'Doações', emoji: '💎', description: 'Informações e atendimento sobre doações' },
   rp: { label: 'Solicitar RP', emoji: '📖', description: 'Pedidos e propostas de roleplay' },
+  denuncia: { label: 'Denúncia', emoji: '🔒', description: 'Relate uma ocorrência ao CEO, à Coordenação e à Administração' },
   bug: { label: 'Reportar bug', emoji: '⚠️', description: 'Problemas técnicos e erros encontrados' },
 };
 export interface TicketConfig {
   mode?: 'channel' | 'thread';
   panelChannelId: string; logChannelId: string; closedCategoryId: string;
-  routes: Record<Department, { categoryId: string; roleIds: string[]; mentionRoleIds?: string[]; mentionUserIds?: string[]; parentChannelId?: string; accessRoleId?: string; notificationChannelId?: string }>;
+  routes: Record<Department, { categoryId: string; roleIds: string[]; logChannelId?: string; mentionRoleIds?: string[]; mentionUserIds?: string[]; parentChannelId?: string; accessRoleId?: string; notificationChannelId?: string }>;
 }
 export const ticketControlsVersion = 2;
 export interface Ticket {
@@ -30,16 +31,22 @@ export interface Ticket {
 export interface TicketState { version: 1; config: TicketConfig; panelMessageId?: string; tickets: Ticket[] }
 export function ticketDefaults(): TicketConfig {
   const route = () => ({ categoryId: '', roleIds: [] as string[] });
-  return { panelChannelId: '', logChannelId: '', closedCategoryId: '', routes: { suporte: route(), doacoes: route(), rp: route(), bug: route() } };
+  return { panelChannelId: '', logChannelId: '', closedCategoryId: '', routes: { suporte: route(), doacoes: route(), rp: route(), bug: route(), denuncia: route() } };
 }
 export function department(value: string): Department {
-  if (!departments.includes(value as Department)) throw new UserError('Tipo de atendimento inválido.');
+  if (value !== 'denuncia' && !departments.some(d => d === value)) throw new UserError('Tipo de atendimento inválido.');
   return value as Department;
 }
 export function validateTicketConfig(c: TicketConfig): void {
   if (c.mode !== undefined && !['channel', 'thread'].includes(c.mode)) throw new UserError('Modo de tickets inválido.');
   for (const id of [c.panelChannelId, c.logChannelId, c.closedCategoryId]) if (id) snowflake(id);
-  for (const d of departments) {
+  const report = c.routes.denuncia;
+  if (report?.categoryId || report?.logChannelId || report?.roleIds.length) {
+    snowflake(report.categoryId);
+    snowflake(report.logChannelId ?? '');
+    if (new Set(report.roleIds).size !== 3 || report.roleIds.length !== 3 || report.logChannelId === c.logChannelId || report.logChannelId === c.panelChannelId) throw new UserError('Configuração de denúncias inválida.');
+  }
+  for (const d of [...departments, 'denuncia'] as const) {
     const route = c.routes[d];
     if (!route || !Array.isArray(route.roleIds) || route.roleIds.length > 10) throw new UserError('Configuração de atendimento inválida.');
     if (route.categoryId) snowflake(route.categoryId);
@@ -56,7 +63,7 @@ export function validateTicketConfig(c: TicketConfig): void {
 }
 export function ticketSeed(value: string | undefined): TicketConfig | undefined {
   if (!value) return;
-  try { const c = JSON.parse(value) as TicketConfig; validateTicketConfig(c); return c; }
+  try { const c = JSON.parse(value) as TicketConfig; c.routes.denuncia ??= ticketDefaults().routes.denuncia; validateTicketConfig(c); return c; }
   catch { throw new Error('TICKETS_CONFIG inválido; confira os IDs e os cargos.'); }
 }
 function validateState(s: TicketState): void {
@@ -70,6 +77,7 @@ function validateState(s: TicketState): void {
     ids.add(t.id); snowflake(t.ownerId); department(t.department); snowflake(t.categoryId);
     if (!Array.isArray(t.roleIds) || t.roleIds.length > 10) throw new Error('Cargos inválidos.');
     for (const id of t.roleIds) snowflake(id);
+    if (t.department === 'denuncia' && (t.kind || t.participants?.length || (t.notificationChannelId && t.notificationChannelId !== t.channelId) || new Set(t.roleIds).size !== 3 || !t.roleIds.every(id => s.config.routes.denuncia.roleIds.includes(id)))) throw new Error('Denúncia com acesso inválido.');
     if (t.controlsVersion !== undefined && t.controlsVersion !== 1 && t.controlsVersion !== ticketControlsVersion) throw new Error('Controles de ticket inválidos.');
     if (t.participants !== undefined) {
       if (!Array.isArray(t.participants) || t.participants.length > 20) throw new Error('Participantes inválidos.');
@@ -92,8 +100,8 @@ function validateState(s: TicketState): void {
     if (!Number.isFinite(t.createdAt) || !['creating', 'open', 'closing', 'closed'].includes(t.status)) throw new Error('Ticket inválido.');
     if (t.status !== 'creating' && !t.channelId) throw new Error('Canal do ticket ausente.');
     if (t.status === 'creating') {
-      if (ownersCreating.has(t.ownerId)) throw new Error('Abertura de ticket duplicada.');
-      ownersCreating.add(t.ownerId);
+      if (ownersCreating.has(`${t.ownerId}:${t.department}`)) throw new Error('Abertura de ticket duplicada.');
+      ownersCreating.add(`${t.ownerId}:${t.department}`);
     }
     if (t.reason !== undefined) text(t.reason, 500, 'Motivo', 0);
   }
@@ -108,6 +116,9 @@ export class TicketStore {
     try {
       if ((await stat(this.path)).size > 4_000_000) throw new Error('Arquivo de tickets muito grande.');
       this.state = JSON.parse(await readFile(this.path, 'utf8')) as TicketState;
+      // Versões anteriores possuíam apenas os quatro setores comuns.
+      this.state.config.routes.denuncia ??= ticketDefaults().routes.denuncia;
+      if (seed?.routes.denuncia.categoryId) this.state.config.routes.denuncia = seed.routes.denuncia;
       validateState(this.state);
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw new Error('Não foi possível ler os tickets. O arquivo não foi sobrescrito.');

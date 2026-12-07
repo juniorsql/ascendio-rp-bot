@@ -22,28 +22,31 @@ export function ticketOverwrites(guildId: string, botId: string, ownerId: string
     { id: botId, type: 1, allow: [...write, P.ManageChannels, P.ManageRoles, P.MentionEveryone], deny: never.filter(p => p !== P.MentionEveryone) },
   ];
 }
-export function ticketStaff(member: GuildMember, ticket: Pick<Ticket, 'roleIds'>): boolean {
-  return !member.user.bot && (member.permissions.has(P.Administrator) || ticket.roleIds.some(id => member.roles.cache.has(id)));
+export function ticketStaff(member: GuildMember, ticket: Pick<Ticket, 'roleIds'> & Partial<Pick<Ticket, 'department'>>): boolean {
+  return !member.user.bot && ((ticket.department !== 'denuncia' && member.permissions.has(P.Administrator)) || ticket.roleIds.some(id => member.roles.cache.has(id)));
 }
 export function ticketControls(t: Ticket) {
   const closed = t.status === 'closed' || t.status === 'closing';
   return [new ActionRowBuilder<ButtonBuilder>().addComponents(
     new ButtonBuilder().setCustomId(`ticket:claim:${t.id}`).setLabel(t.claimedBy ? 'Atendimento assumido' : 'Assumir atendimento').setStyle(ButtonStyle.Primary).setDisabled(closed || !!t.claimedBy),
     new ButtonBuilder().setCustomId(`ticket:close:${t.id}`).setLabel(closed ? 'Atendimento encerrado' : 'Encerrar ticket').setStyle(ButtonStyle.Secondary).setDisabled(closed),
-    new ButtonBuilder().setCustomId(`ticket:add:${t.id}`).setLabel('Adicionar pessoa').setEmoji('👤').setStyle(ButtonStyle.Secondary).setDisabled(closed),
-    new ButtonBuilder().setCustomId(`ticket:remove:${t.id}`).setLabel('Remover pessoa').setStyle(ButtonStyle.Secondary).setDisabled(closed),
+    ...(t.department === 'denuncia' ? [] : [
+      new ButtonBuilder().setCustomId(`ticket:add:${t.id}`).setLabel('Adicionar pessoa').setEmoji('👤').setStyle(ButtonStyle.Secondary).setDisabled(closed),
+      new ButtonBuilder().setCustomId(`ticket:remove:${t.id}`).setLabel('Remover pessoa').setStyle(ButtonStyle.Secondary).setDisabled(closed),
+    ]),
   )];
 }
-export function ticketPanel(threads = false) {
+export function ticketPanel(threads = false, reports = false) {
+  const options: Department[] = reports ? [...departments, 'denuncia'] : [...departments];
   const card = new ContainerBuilder().setAccentColor(0xb49a61)
     .addTextDisplayComponents(new TextDisplayBuilder().setContent('## 🦉 CORUJAL DE HOGWARTS'))
     .addSeparatorComponents(new SeparatorBuilder().setDivider(true))
-    .addTextDisplayComponents(new TextDisplayBuilder().setContent(`**Central de atendimento • Ascendio RP**\n\nPrecisa falar com a equipe? Escolha o assunto no menu abaixo e conte o que você precisa. Um ${threads ? 'tópico' : 'canal'} privado será aberto somente para você e os responsáveis pelo atendimento.\n\n📩 **Suporte** — Dúvidas e ajuda com o servidor.\n💎 **Doações** — Informações e atendimento sobre doações.\n📖 **Solicitar RP** — Pedidos e propostas de roleplay.\n⚠️ **Reportar bug** — Problemas técnicos e erros encontrados.`))
+    .addTextDisplayComponents(new TextDisplayBuilder().setContent(`**Central de atendimento • Ascendio RP**\n\nPrecisa falar com a equipe? Escolha o assunto no menu abaixo e conte o que você precisa. Um ${threads ? 'tópico' : 'canal'} privado será aberto somente para você e os responsáveis pelo atendimento.\n\n📩 **Suporte** — Dúvidas e ajuda com o servidor.\n💎 **Doações** — Informações e atendimento sobre doações.\n📖 **Solicitar RP** — Pedidos e propostas de roleplay.\n⚠️ **Reportar bug** — Problemas técnicos e erros encontrados.${reports ? '\n🔒 **Denúncia** — Relate uma ocorrência ao CEO, à Coordenação e à Administração.' : ''}`))
     .addSeparatorComponents(new SeparatorBuilder().setDivider(true))
-    .addTextDisplayComponents(new TextDisplayBuilder().setContent(`**Membros podem abrir um ticket por vez. A equipe de atendimento pode abrir mais de um.**\nDescreva sua solicitação com detalhes e aguarde a equipe. Não envie senhas ou tokens.${threads ? '\nAo encerrar, a conversa será arquivada, sem exclusão.' : ''}`));
+    .addTextDisplayComponents(new TextDisplayBuilder().setContent(`**Você pode abrir um ticket por tipo ao mesmo tempo.**\nDescreva sua solicitação com detalhes e aguarde a equipe. Não envie senhas ou tokens.${threads ? '\nAo encerrar, a conversa será arquivada, sem exclusão.' : ''}`));
   return {
     flags: MessageFlags.IsComponentsV2 as const,
-    components: [card, new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(new StringSelectMenuBuilder().setCustomId('ticket:select').setPlaceholder('Selecione o assunto do atendimento').addOptions(...departments.map(d => ({ label: ticketLabels[d].label, value: d, emoji: ticketLabels[d].emoji, description: ticketLabels[d].description }))))],
+    components: [card, new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(new StringSelectMenuBuilder().setCustomId('ticket:select').setPlaceholder('Selecione o assunto do atendimento').addOptions(...options.map(d => ({ label: ticketLabels[d].label, value: d, emoji: ticketLabels[d].emoji, description: ticketLabels[d].description }))))],
     allowedMentions: none,
   };
 }
@@ -52,7 +55,7 @@ function introduction(t: Ticket) {
   const status = t.status === 'closing' || t.status === 'closed' ? 'Encerrado' : t.claimedBy ? `Em atendimento por <@${t.claimedBy}>` : 'Aguardando a equipe';
   return {
     content: `<@${t.ownerId}>`, allowedMentions: none,
-    embeds: [{ color: 0xb49a61, title: `${ticketLabels[t.department].emoji} ${ticketLabels[t.department].label}`, description: `**${safeText(t.subject)}**\n\n${safeText(t.description)}`, fields: [{ name: 'Situação', value: status }, { name: 'Privacidade', value: 'Este canal é reservado ao solicitante, às pessoas adicionadas e à equipe responsável. Não envie senhas ou tokens.' }, ...((t.participants ?? []).some(p => !p.pending) ? [{ name: 'Pessoas adicionadas', value: t.participants!.filter(p => !p.pending).map(p => `<@${p.userId}>`).join(', ') }] : [])] }],
+    embeds: [{ color: 0xb49a61, title: `${ticketLabels[t.department].emoji} ${ticketLabels[t.department].label}`, description: `**${safeText(t.subject)}**\n\n${safeText(t.description)}`, fields: [{ name: 'Situação', value: status }, { name: 'Privacidade', value: t.department === 'denuncia' ? 'Atendimento restrito ao denunciante, CEO, Coordenador e Administrador. Contas com permissão global de administrador também têm acesso. Envie as provas neste canal.' : 'Este canal é reservado ao solicitante, às pessoas adicionadas e à equipe responsável. Não envie senhas ou tokens.' }, ...((t.participants ?? []).some(p => !p.pending) ? [{ name: 'Pessoas adicionadas', value: t.participants!.filter(p => !p.pending).map(p => `<@${p.userId}>`).join(', ') }] : [])] }],
     components: ticketControls(t),
   };
 }
@@ -73,6 +76,25 @@ export class Tickets {
     const ch = await this.channel(id);
     if (ch.type !== ChannelType.GuildText) throw new UserError('Selecione um canal de texto para a central ou os registros.');
     return ch;
+  }
+  private assertPrivateTicket(alerts: TextChannel, t: Ticket): void {
+    const expected = ticketOverwrites(this.guildId, this.client.user!.id, t.ownerId, t.roleIds);
+    if (alerts.topic !== topic(t) || alerts.parentId !== t.categoryId || alerts.permissionOverwrites.cache.size !== expected.length || expected.some(o => {
+      const actual = alerts.permissionOverwrites.cache.get(String(o.id));
+      return !actual || actual.type !== o.type || actual.allow.bitfield !== new PermissionsBitField(o.allow).bitfield || actual.deny.bitfield !== new PermissionsBitField(o.deny).bitfield;
+    })) throw new UserError('O acesso do canal do ticket foi alterado; o aviso não foi enviado.');
+  }
+  private async reportLog(config: TicketConfig): Promise<TextChannel> {
+    const report = config.routes.denuncia;
+    if (!report.logChannelId || !report.categoryId) throw new UserError('Denúncias indisponíveis no momento.');
+    const logs = await this.textChannel(report.logChannelId);
+    const overrides = logs.permissionOverwrites.cache;
+    if (logs.parentId !== report.categoryId || !overrides.get(this.guildId)?.deny.has(P.ViewChannel)
+      || overrides.some(o => o.allow.has(P.ViewChannel) && !(o.type === 0 ? report.roleIds.includes(o.id) : o.id === this.client.user!.id))
+      || report.roleIds.some(id => !overrides.get(id)?.allow.has(P.ViewChannel))) {
+      throw new UserError('O canal de registros de denúncias precisa estar restrito à equipe autorizada.');
+    }
+    return logs;
   }
   async member(userId: string): Promise<GuildMember> {
     let member: GuildMember;
@@ -150,34 +172,48 @@ export class Tickets {
       const state = this.store.snapshot();
       await this.checkConfig();
       const ch = await this.textChannel(state.config.panelChannelId);
+      const panel = ticketPanel(state.config.mode === 'thread', !!state.config.routes.denuncia.categoryId);
       const previous = state.panelMessageId ? await ch.messages.fetch(state.panelMessageId).catch(e => { if (e.code !== 10008) throw e; return null; }) : null;
       if (previous) {
         if (previous.author.id !== this.client.user!.id) throw new UserError('O painel salvo não pertence a este bot.');
-        await previous.edit({ ...ticketPanel(state.config.mode === 'thread'), content: null, embeds: [] }); return previous.id;
+        await previous.edit({ ...panel, content: null, embeds: [] }); return previous.id;
       }
       // Recupera um envio cuja confirmação local tenha sido interrompida.
       const recent = await ch.messages.fetch({ limit: 50 });
       const found = recent.find(m => m.author.id === this.client.user!.id && m.components.some(row => 'components' in row && row.components.some(c => 'customId' in c && c.customId === 'ticket:select')));
-      if (found) await found.edit({ ...ticketPanel(state.config.mode === 'thread'), content: null, embeds: [] });
-      const sent = found ?? await ch.send({ ...ticketPanel(state.config.mode === 'thread'), nonce: `tp${this.guildId}`, enforceNonce: true });
+      if (found) await found.edit({ ...panel, content: null, embeds: [] });
+      const sent = found ?? await ch.send({ ...panel, nonce: `tp${this.guildId}`, enforceNonce: true });
       await this.store.transact(s => { s.panelMessageId = sent.id; });
       return sent.id;
     });
   }
-  async assertPanelAccess(userId: string, channelId: string, messageId: string): Promise<void> {
+  async assertPanelAccess(userId: string, channelId: string, messageId: string): Promise<GuildMember> {
     const s = this.store.snapshot();
     if (channelId !== s.config.panelChannelId || messageId !== s.panelMessageId) throw new UserError('Esse painel não está mais ativo. Use o painel atual de atendimento.');
     const member = await this.member(userId), ch = await this.channel(channelId);
     if (!ch.permissionsFor(member)?.has(P.ViewChannel)) throw new UserError('Você não possui acesso ao canal de atendimento.');
+    return member;
+  }
+  canOpenMultiple(member: GuildMember, d: Department): boolean {
+    return d !== 'denuncia' && Object.values(this.store.snapshot().config.routes).some(route => ticketStaff(member, route));
   }
   async open(ownerId: string, d: Department, subject: string, description: string): Promise<Ticket> {
     subject = text(subject, 100, 'Assunto'); description = text(description, 1800, 'Descrição');
-    return this.exclusive(`owner:${ownerId}`, async () => {
+    return this.exclusive(`owner:${ownerId}:${d}`, async () => {
       const owner = await this.member(ownerId);
       await this.checkConfig();
       const state = this.store.snapshot();
-      const staff = Object.values(state.config.routes).some(route => ticketStaff(owner, route));
-      const active = state.tickets.filter(t => t.ownerId === ownerId && t.status !== 'closed');
+      if (d === 'denuncia') {
+        await this.reportLog(state.config);
+        const roles = await (await this.guild()).roles.fetch();
+        const names = new Set(state.config.routes.denuncia.roleIds.map(id => {
+          const role = roles.get(id);
+          return role && !role.managed && role.id !== this.guildId ? role.name : '';
+        }));
+        if (!['CEO', 'Coordenador', 'Administrador'].every(name => names.has(name))) throw new UserError('Confira os cargos responsáveis por denúncias.');
+      }
+      const staff = this.canOpenMultiple(owner, d);
+      const active = state.tickets.filter(t => t.ownerId === ownerId && t.department === d && t.status !== 'closed');
       let t = active.find(t => t.status === 'creating') ?? (staff ? undefined : active[0]);
       if (t && t.status !== 'creating') {
         try {
@@ -193,12 +229,12 @@ export class Tickets {
         }
       }
       if (!t) {
-        if (!staff && state.tickets.some(t => t.ownerId === ownerId && Date.now() - t.createdAt < 60_000)) throw new UserError('Aguarde um minuto antes de abrir outro ticket.');
+        if (!staff && state.tickets.some(t => t.ownerId === ownerId && t.department === d && Date.now() - t.createdAt < 60_000)) throw new UserError('Aguarde um minuto antes de abrir outro ticket do mesmo tipo.');
         const route = state.config.routes[d];
-        t = { id: randomUUID().replaceAll('-', '').slice(0, 20), ownerId, department: d, subject, description, categoryId: route.categoryId, roleIds: [...route.roleIds], createdAt: Date.now(), status: 'creating', ...(state.config.mode === 'thread' ? { kind: 'thread' as const, parentChannelId: route.parentChannelId } : {}), ...(state.config.mode === 'thread' && route.notificationChannelId ? { notificationStatus: 'pending' as const, notificationChannelId: route.notificationChannelId } : {}) };
+        t = { id: randomUUID().replaceAll('-', '').slice(0, 20), ownerId, department: d, subject, description, categoryId: route.categoryId, roleIds: [...route.roleIds], createdAt: Date.now(), status: 'creating', ...(d !== 'denuncia' && state.config.mode === 'thread' ? { kind: 'thread' as const, parentChannelId: route.parentChannelId } : {}), ...(d !== 'denuncia' && state.config.mode === 'thread' && route.notificationChannelId ? { notificationStatus: 'pending' as const, notificationChannelId: route.notificationChannelId } : {}) };
         const reservation = t;
         await this.store.transact(s => {
-          if (s.tickets.some(t => t.ownerId === ownerId && (t.status === 'creating' || (!staff && t.status !== 'closed')))) throw new UserError('Você já tem um ticket em andamento.');
+          if (s.tickets.some(t => t.ownerId === ownerId && t.department === d && (t.status === 'creating' || (!staff && t.status !== 'closed')))) throw new UserError('Você já tem um ticket em andamento.');
           if (s.tickets.filter(t => t.status !== 'closed').length >= 200) throw new UserError('A central atingiu o limite de atendimentos. Procure a administração.');
           s.tickets.push(reservation);
         });
@@ -226,7 +262,11 @@ export class Tickets {
         }
       }
       const channel = ch;
-      if (!t.kind && state.config.mode === 'channel' && !t.notificationStatus) {
+      if (d === 'denuncia') {
+        if (ch.type !== ChannelType.GuildText) throw new UserError('Canal de denúncia inválido.');
+        this.assertPrivateTicket(ch, t);
+      }
+      if (!t.kind && (state.config.mode === 'channel' || d === 'denuncia') && !t.notificationStatus) {
         t.notificationStatus = 'pending'; t.notificationChannelId = ch.id;
       }
       await this.store.transact(s => { s.tickets.find(r => r.id === t!.id)!.channelId = channel.id; });
@@ -258,11 +298,7 @@ export class Tickets {
         const route = this.store.snapshot().config.routes[t.department];
         const alerts = await this.textChannel(t.notificationChannelId!);
         if (!t.kind && alerts.id === t.channelId) {
-          const expected = ticketOverwrites(this.guildId, this.client.user!.id, t.ownerId, t.roleIds);
-          if (alerts.topic !== topic(t) || alerts.parentId !== t.categoryId || alerts.permissionOverwrites.cache.size !== expected.length || expected.some(o => {
-            const actual = alerts.permissionOverwrites.cache.get(String(o.id));
-            return !actual || actual.type !== o.type || actual.allow.bitfield !== new PermissionsBitField(o.allow).bitfield || actual.deny.bitfield !== new PermissionsBitField(o.deny).bitfield;
-          })) throw new UserError('O acesso do canal do ticket foi alterado; o aviso não foi enviado.');
+          this.assertPrivateTicket(alerts, t);
         } else assertNotificationChannel(alerts, this.guildId, this.client.user!.id, t.department, route);
         const guild = await this.guild(); const me = await guild.members.fetchMe({ force: true });
         if (!alerts.permissionsFor(me)?.has([P.ViewChannel, P.SendMessages, P.ReadMessageHistory, P.MentionEveryone])) throw new UserError('O bot precisa mencionar os cargos no canal privado de avisos.');
@@ -312,6 +348,7 @@ export class Tickets {
     snowflake(userId, 'Pessoa');
     return this.exclusive(`ticket:${id}`, async () => {
       const { ticket } = await this.getAuthorized(id, channelId, actorId, true);
+      if (ticket.department === 'denuncia') throw new UserError('Denúncias não permitem convidados.');
       if (ticket.status !== 'open') throw new UserError('Só é possível adicionar pessoas a um atendimento em andamento.');
       await this.member(userId);
       if (userId === ticket.ownerId || userId === actorId) throw new UserError('Essa pessoa já participa do atendimento.');
@@ -364,6 +401,7 @@ export class Tickets {
     snowflake(userId, 'Pessoa');
     return this.exclusive(`ticket:${id}`, async () => {
       const { ticket, channel } = await this.getAuthorized(id, channelId, actorId, true);
+      if (ticket.department === 'denuncia') throw new UserError('Denúncias não permitem convidados.');
       if (ticket.status !== 'open') throw new UserError('Só é possível remover pessoas de um atendimento em andamento.');
       const participant = ticket.participants?.find(p => p.userId === userId);
       if (!participant) return false;
@@ -465,7 +503,7 @@ export class Tickets {
     // Arquivar depois de editar a mensagem evita a reabertura implícita causada pelo envio.
     if (channel.type === ChannelType.PrivateThread) await channel.edit({ archived: true, locked: true, invitable: false, reason: 'Conversa preservada em tópico privado arquivado' });
     if (!ticket.logMessageId) {
-      const logs = await this.textChannel(c.logChannelId);
+      const logs = ticket.department === 'denuncia' ? await this.reportLog(c) : await this.textChannel(c.logChannelId);
       const guild = await this.guild();
       if (logs.permissionsFor(guild.roles.everyone)?.has(P.ViewChannel)) throw new UserError('O registro não foi enviado: o canal de logs deixou de ser privado. O histórico continua no ticket.');
       const recent = await logs.messages.fetch({ limit: 50 });

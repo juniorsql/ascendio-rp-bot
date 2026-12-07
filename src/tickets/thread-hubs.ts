@@ -68,10 +68,10 @@ async function preserveParticipants(hub: TextChannel, roleId: string, d: Departm
     before = new Date(oldest);
   }
 }
-export async function ensureHubs(guild: Guild, config: TicketConfig, botId: string): Promise<Record<Department, { parentChannelId: string; accessRoleId: string }>> {
+export async function ensureHubs(guild: Guild, config: TicketConfig, botId: string): Promise<Record<typeof departments[number], { parentChannelId: string; accessRoleId: string }>> {
   const channels = await guild.channels.fetch();
   const roles = await guild.roles.fetch();
-  const result = {} as Record<Department, { parentChannelId: string; accessRoleId: string }>;
+  const result = {} as Record<typeof departments[number], { parentChannelId: string; accessRoleId: string }>;
   for (const d of departments) {
     const route = config.routes[d];
     let hub = route.parentChannelId ? channels.get(route.parentChannelId) : channels.find(ch => ch?.type === ChannelType.GuildText && ch.topic === hubTopic(d));

@@ -19,9 +19,9 @@ export function assertNotificationChannel(channel: TextChannel, guildId: string,
     return !actual || actual.type !== o.type || actual.allow.bitfield !== new PermissionsBitField(o.allow).bitfield || actual.deny.bitfield !== new PermissionsBitField(o.deny).bitfield;
   })) throw new UserError('O canal de avisos precisa estar restrito à equipe do setor. Use /ticket topicos para restaurar os acessos.');
 }
-export async function ensureNotificationChannels(guild: Guild, config: TicketConfig, botId: string): Promise<Record<Department, string>> {
+export async function ensureNotificationChannels(guild: Guild, config: TicketConfig, botId: string): Promise<Record<typeof departments[number], string>> {
   const channels = await guild.channels.fetch();
-  const result = {} as Record<Department, string>;
+  const result = {} as Record<typeof departments[number], string>;
   for (const d of departments) {
     const route = config.routes[d];
     let ch = route.notificationChannelId ? channels.get(route.notificationChannelId) : channels.find(c => c?.type === ChannelType.GuildText && c.topic === notificationTopic(d));

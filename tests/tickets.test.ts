@@ -416,12 +416,15 @@ test('lista de participantes é limitada e estado inválido é recusado sem sobr
   const reopened = new TicketStore(f.dir); await reopened.init();
   assert.equal(reopened.snapshot().tickets[0]!.id, a.id);
 });
-test('aberturas concorrentes e outro assunto não criam tickets duplicados', async t => {
+test('aberturas concorrentes são independentes por setor e não duplicam o mesmo tipo', async t => {
   const f = await fixture(t);
   const results = await Promise.allSettled([f.tickets.open(ownerId, 'rp', 'RP', 'Minha proposta.'), f.tickets.open(ownerId, 'bug', 'Erro', 'Meu problema.')]);
-  assert.equal(results.filter(r => r.status === 'fulfilled').length, 1); assert.equal(f.creates.length, 1);
+  assert.equal(results.filter(r => r.status === 'fulfilled').length, 2); assert.equal(f.creates.length, 2);
   const old = await f.tickets.open(ownerId, 'bug', 'Outro', 'Outra descrição.');
-  assert.equal(old.department, 'rp'); assert.equal(f.creates.length, 1);
+  assert.equal(old.department, 'bug'); assert.equal(f.creates.length, 2);
+  assert.equal(old.subject, 'Erro');
+  await Promise.allSettled([f.tickets.open(ownerId, 'suporte', 'A', 'Texto'), f.tickets.open(ownerId, 'suporte', 'B', 'Texto')]);
+  assert.equal(f.creates.length, 3);
 });
 test('equipe abre mais de um ticket e recupera a segunda abertura após reiniciar', async t => {
   const f = await fixture(t);
@@ -756,7 +759,7 @@ test('abertura avisa só os cargos do setor em canal privado com link do ticket'
 test('novo pedido e reinício não repetem a notificação do mesmo ticket', async t => {
   const f = await fixture(t); await f.tickets.enableThreads();
   await f.tickets.open(ownerId, 'suporte', 'Ajuda', 'Descrição.');
-  await f.tickets.open(ownerId, 'bug', 'Outro assunto', 'Descrição.');
+  await f.tickets.open(ownerId, 'suporte', 'Outro assunto', 'Descrição.');
   const reopened = new TicketStore(f.dir); await reopened.init();
   await new Tickets(f.client, guildId, reopened).recover();
   assert.equal(f.sends.filter(m => m.body.nonce?.startsWith('open')).length, 1);
@@ -797,4 +800,52 @@ test('tickets antigos não geram avisos retroativos e reserva incerta não é re
   alerts.messages.fetch = async () => new Collection();
   const count = f.sends.length; await f.tickets.recover();
   assert.equal(f.sends.length, count); assert.equal(f.store.snapshot().tickets.find(t => t.id === pending.id)!.notificationStatus, 'sending');
+});
+
+test('denúncia em paralelo ao RP mantém equipe, avisos e arquivo restritos, sem convidados', async t => {
+  const f = await fixture(t);
+  await f.tickets.enableChannels();
+  const roleIds = ['CEO', 'Coordenador', 'Administrador'].map((name, index) => {
+    const id = '73345678901234567' + index;
+    f.roles.set(id, { id, name, managed: false });
+    return id;
+  });
+  const categoryId = '833456789012345671';
+  const logs = await f.guild.channels.create({ type: ChannelType.GuildText, parent: categoryId, topic: 'Registros', permissionOverwrites: [
+    { id: guildId, type: 0, deny: [P.ViewChannel] },
+    ...roleIds.map(id => ({ id, type: 0, allow: [P.ViewChannel] })),
+  ] });
+  f.members.get(outsiderId).roles.cache.set(roleIds[0], {});
+  const rp = await f.tickets.open(ownerId, 'rp', 'Proposta', 'Projeto');
+  const seed = f.store.snapshot().config;
+  seed.routes.denuncia = { categoryId, roleIds, logChannelId: logs.id };
+  const store = new TicketStore(f.dir); await store.init(seed);
+  const tickets = new Tickets(f.client, guildId, store);
+  await tickets.ensurePanel();
+  assert.match(JSON.stringify(f.sends.at(-1).body), /Denúncia/);
+  const report = await tickets.open(ownerId, 'denuncia', 'Sigiloso', 'Relato');
+  const ch = f.channels.get(report.channelId!);
+  assert.equal((await tickets.open(ownerId, 'denuncia', 'Outro', 'Texto')).id, report.id);
+  assert.equal((await tickets.open(ownerId, 'rp', 'Novo', 'Texto')).id, rp.id);
+  assert.equal(ch.permissionsFor(f.members.get(ownerId)).has(P.ViewChannel), true);
+  assert.equal(ch.permissionsFor(f.members.get(staffId)).has(P.ViewChannel), false);
+  assert.equal(ch.permissionsFor(f.members.get(outsiderId)).has(P.ViewChannel), true);
+  assert.equal(ticketControls(report)[0]!.components.length, 2);
+  assert.deepEqual(f.sends.find(x => x.channelId === ch.id && x.body.nonce.startsWith('open')).body.allowedMentions.roles, roleIds);
+  await assert.rejects(tickets.addParticipant(report.id, ch.id, outsiderId, staffId), /convidados/);
+  await assert.rejects(tickets.claim(report.id, ch.id, staffId), /restrita/);
+  let modal = '';
+  const closeButton: any = { guildId, guild: f.guild, channelId: ch.id, user: { id: outsiderId }, customId: 'ticket:close:' + report.id,
+    isChatInputCommand: () => false, isModalSubmit: () => false, isButton: () => true, isStringSelectMenu: () => false, isUserSelectMenu: () => false,
+    showModal: async (body: any) => { modal = body.toJSON().custom_id; } };
+  await onInteraction(closeButton, { tickets, env: { guildId } } as Context);
+  assert.equal(modal, 'ticket:finish:' + report.id);
+  await logs.permissionOverwrites.edit(staffId, { ViewChannel: true });
+  await assert.rejects(tickets.close(report.id, ch.id, outsiderId, 'Fim'), /restrito/);
+  assert.equal(f.sends.some(x => x.channelId === logId || x.channelId === logs.id), false);
+  await logs.permissionOverwrites.delete(staffId);
+  await tickets.recover();
+  assert.equal(f.sends.at(-1).channelId, logs.id);
+  assert.equal(ch.permissionsFor(f.members.get(staffId)).has(P.ViewChannel), false);
+  assert.equal(ch.permissionsFor(f.members.get(ownerId)).has(P.SendMessages), false);
 });
