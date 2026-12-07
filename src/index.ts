@@ -43,7 +43,7 @@ async function main(): Promise<void> {
   });
   const ticketStore = new TicketStore(env.dataDir);
   await ticketStore.init(ticketSeed(process.env.TICKETS_CONFIG));
-  const tickets = new Tickets(client, env.guildId, ticketStore);
+  const tickets = new Tickets(client, env.guildId, ticketStore, process.env.TICKETS_ARCHIVE_CHANNEL_ID);
   const alConfig = allowlistConfig(process.env.ALLOWLIST_CONFIG);
   const allowlist = alConfig ? new Allowlist(client, env.guildId, alConfig, env.dataDir) : undefined;
   await allowlist?.store.init();
@@ -103,6 +103,7 @@ async function main(): Promise<void> {
   client.on(Events.ShardError, error => log('discord_gateway_error', { code: errorCode(error) }, 'error'));
   const timer = setInterval(() => {
     ctx.drafts.sweep(); log('health', { rssMB: Math.round(process.memoryUsage().rss / 1048576) });
+    void tickets.archiveClosed().catch(error => log('ticket_archive_failed', { code: errorCode(error) }, 'warn'));
     void tickets.recover().catch(error => log('ticket_recovery_failed', { code: errorCode(error) }, 'warn'));
     void recoverJoinRoles(ctx).catch(error => log('join_role_recovery_failed', { guildId: env.guildId, code: errorCode(error) }, 'warn'));
   }, 300_000);

@@ -21,6 +21,7 @@
   },
   "dependencies": {
     "discord.js": "14.27.0",
+    "fflate": "0.8.2",
     "node": "24.22.1"
   },
   "devDependencies": {

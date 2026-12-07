@@ -20,7 +20,7 @@ Os encerramentos são registrados em um card com solicitante, setor, assunto, re
 
 Por escolha do responsável, a versão 1.3.3 restaura o modo tradicional: cada nova abertura cria um canal privado na categoria do setor. O aviso menciona a equipe dentro do próprio ticket, sem depender de um canal separado de avisos. No Ascendios RP: Suporte menciona Suporte, Solicitar RP menciona Storytelling e Doações menciona somente o proprietário, sem mencionar o cargo CEO ou Coordenador. Bugs mantém a equipe técnica já configurada. Administradores do Discord conservam acesso inerente.
 
-Ao encerrar, o canal fica somente para leitura e vai para Tickets Fechados; o registro privado inclui o link do histórico. Se a categoria atingir 50 canais, o atendimento é encerrado e registrado, mas permanece na categoria de origem. Não existe exclusão automática. O limite de um atendimento ativo e o intervalo de um minuto valem por jogador e por tipo. A equipe mantém a exceção nos setores comuns.
+Ao encerrar, o canal fica somente para leitura e vai para Tickets Fechados; o registro privado inclui o link do histórico. Se a categoria atingir 50 canais, o atendimento é encerrado e registrado, mas permanece na categoria de origem. Sem canal de arquivos configurado, o histórico fica no canal original. O limite de um atendimento ativo e o intervalo de um minuto valem por jogador e por tipo. A equipe mantém a exceção nos setores comuns.
 
 `/ticket tradicional` ativa esse modo e atualiza o mesmo painel. Tickets e tópicos existentes mantêm seus IDs e seu funcionamento anterior, inclusive o encerramento de um tópico já aberto. As centrais antigas e os arquivos não são removidos. O modo é persistido e não volta a tópicos por causa de um antigo `TICKETS_USE_THREADS=true`.
 
@@ -83,7 +83,7 @@ As permissões exatas do destino são verificadas antes de enviar. Alterações 
 - **Encerrar ticket:** o solicitante ou a equipe abre um formulário para confirmar o motivo. Não existe botão de excluir conversa.
 - Nos tickets antigos em canais, o canal fica somente para leitura e vai para **Tickets Fechados**, mantendo as mesmas pessoas autorizadas. Toda a conversa permanece no Discord. Se a categoria já tiver 50 canais, o canal permanece fechado na categoria atual.
 - O registro privado informa solicitante, responsável, atendente, motivo e link para o canal arquivado.
-- **Não gera transcrição HTML/TXT nem baixa anexos.** Os anexos e as mensagens permanecem no canal original; se alguém excluir o canal ou uma mensagem, esse conteúdo não é recuperável por este módulo. Não há exclusão automática de tickets.
+- **Arquivo privado opcional.** Com `TICKETS_ARCHIVE_CHANNEL_ID` configurado, o bot verifica a cada cinco minutos os novos canais encerrados. O destino deve negar Ver canal a @everyone e permitir apenas o bot e o cargo Administrador. Para denúncias, o destino é sempre o canal restrito de registros de denúncias. O ZIP contém conversa.txt, mensagens.json e os arquivos anexados. Links externos não são baixados. O bot confere os arquivos, baixa o ZIP publicado, compara o SHA-256, troca o link do registro e confere a conversa antes de excluir o canal. Falhas de acesso, conteúdo indisponível, tópicos associados, arquivos grandes ou divergências impedem a remoção. Confira os eventos ticket_archive_pending. Preserve os posts dos arquivos e mantenha o acesso do aplicativo ao conteúdo das mensagens. Para desativar a limpeza, retire a variável e reinicie.
 
 ## Comandos administrativos
 

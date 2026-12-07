@@ -849,3 +849,16 @@ test('denúncia em paralelo ao RP mantém equipe, avisos e arquivo restritos, se
   assert.equal(ch.permissionsFor(f.members.get(staffId)).has(P.ViewChannel), false);
   assert.equal(ch.permissionsFor(f.members.get(ownerId)).has(P.SendMessages), false);
 });
+
+test('somente novos encerramentos com arquivo habilitado entram na fila persistente', async t => {
+  const f = await fixture(t);
+  const first = await f.tickets.open(ownerId, 'suporte', 'Anterior', 'Texto');
+  await f.tickets.close(first.id, first.channelId!, staffId, 'Fim');
+  const tickets = new Tickets(f.client, guildId, f.store, '733456789012345678');
+  const second = await tickets.open(ownerId, 'bug', 'Teste', 'Texto');
+  await tickets.close(second.id, second.channelId!, staffId, 'Fim');
+  const store = new TicketStore(f.dir); await store.init();
+  assert.deepEqual(store.snapshot().tickets.filter(x => x.archivePending).map(x => x.id), [second.id]);
+  assert.equal(f.channels.has(first.channelId!), true);
+  assert.equal(f.channels.has(second.channelId!), true);
+});

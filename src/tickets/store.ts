@@ -23,6 +23,8 @@ export interface Ticket {
   status: 'creating' | 'open' | 'closing' | 'closed'; channelId?: string; messageId?: string;
   claimedBy?: string; closedBy?: string; closedAt?: number; reason?: string; logMessageId?: string;
   creationAttempted?: boolean;
+  archivePending?: boolean;
+  archiveMessageId?: string;
   kind?: 'thread'; parentChannelId?: string;
   notificationStatus?: 'pending' | 'sending' | 'sent'; notificationChannelId?: string; notificationMessageId?: string;
   participants?: { userId: string; addedBy: string; addedAt: number; pending?: boolean; removalPendingBy?: string }[];
@@ -78,6 +80,8 @@ function validateState(s: TicketState): void {
     if (!Array.isArray(t.roleIds) || t.roleIds.length > 10) throw new Error('Cargos inválidos.');
     for (const id of t.roleIds) snowflake(id);
     if (t.department === 'denuncia' && (t.kind || t.participants?.length || (t.notificationChannelId && t.notificationChannelId !== t.channelId) || new Set(t.roleIds).size !== 3 || !t.roleIds.every(id => s.config.routes.denuncia.roleIds.includes(id)))) throw new Error('Denúncia com acesso inválido.');
+    if (t.archiveMessageId) snowflake(t.archiveMessageId);
+    if (t.archivePending !== undefined && (t.archivePending !== true || t.status !== 'closed' || !t.logMessageId || t.kind)) throw new Error('Arquivo de ticket inválido.');
     if (t.controlsVersion !== undefined && t.controlsVersion !== 1 && t.controlsVersion !== ticketControlsVersion) throw new Error('Controles de ticket inválidos.');
     if (t.participants !== undefined) {
       if (!Array.isArray(t.participants) || t.participants.length > 20) throw new Error('Participantes inválidos.');
@@ -131,8 +135,8 @@ export class TicketStore {
     const op = this.queue.then(async () => {
       const next = this.snapshot(); const result = fn(next);
       // O histórico completo continua no Discord. Limitamos apenas o índice local de encerrados.
-      const closed = next.tickets.filter(t => t.status === 'closed').slice(-500);
-      next.tickets = [...closed, ...next.tickets.filter(t => t.status !== 'closed')];
+      const closed = next.tickets.filter(t => t.status === 'closed' && !t.archivePending).slice(-500);
+      next.tickets = [...closed, ...next.tickets.filter(t => t.status !== 'closed' || t.archivePending)];
       validateState(next); await this.save(next); this.state = next; return result;
     });
     this.queue = op.catch(() => undefined); return op;

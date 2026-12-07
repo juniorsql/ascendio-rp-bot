@@ -110,7 +110,7 @@ export async function ticketInteraction(i: Interaction, ctx: Context): Promise<v
     }
     if (action === 'finish') {
       await tickets.close(key ?? '', i.channelId, i.user.id, i.fields.getTextInputValue('reason'));
-      return void await i.editReply('Atendimento encerrado e arquivado. A conversa foi preservada, sem exclusão.');
+      return void await i.editReply(tickets.archiveChannelId ? 'Atendimento encerrado. O canal só será removido após a verificação do arquivo privado.' : 'Atendimento encerrado e arquivado. A conversa foi preservada, sem exclusão.');
     }
     throw new UserError('Formulário de ticket desconhecido.');
   }

@@ -1,3 +1,4 @@
+import { archiveTicket } from './archive.js';
 import { randomUUID } from 'node:crypto';
 import { ActionRowBuilder, ButtonBuilder, ButtonStyle, ChannelType, ContainerBuilder, MessageFlags, PermissionFlagsBits as P, PermissionsBitField, SeparatorBuilder, StringSelectMenuBuilder, TextDisplayBuilder, type Client, type Guild, type GuildMember, type OverwriteResolvable, type TextChannel, type ThreadChannel } from 'discord.js';
 import { errorCode, log } from '../logs/logger.js';
@@ -61,7 +62,7 @@ function introduction(t: Ticket) {
 }
 export class Tickets {
   private locks = new Set<string>();
-  constructor(readonly client: Client, readonly guildId: string, readonly store: TicketStore) {}
+  constructor(readonly client: Client, readonly guildId: string, readonly store: TicketStore, readonly archiveChannelId = '') {}
   private async exclusive<T>(key: string, fn: () => Promise<T>): Promise<T> {
     if (this.locks.has(key)) throw new UserError('Essa solicitação já está sendo processada. Aguarde alguns instantes.');
     this.locks.add(key); try { return await fn(); } finally { this.locks.delete(key); }
@@ -511,8 +512,34 @@ export class Tickets {
       const sent = old ?? await logs.send({ ...closedTicketRecord(ticket, channel.id), nonce: `close${ticket.id}`, enforceNonce: true });
       ticket.logMessageId = sent.id;
     }
+    if (!ticket.kind && this.archiveChannelId) ticket.archivePending = true;
     await this.store.transact(s => { Object.assign(s.tickets.find(t => t.id === id)!, ticket); });
     log('ticket_closed', { userId: ticket.closedBy, channelId: channel.id });
+  }
+  async archiveClosed(): Promise<void> {
+    if (!this.archiveChannelId || this.locks.has('archive')) return;
+    await this.exclusive('archive', async () => {
+      const pending = this.store.snapshot().tickets.filter(t => t.status === 'closed' && t.archivePending);
+      for (const t of pending) {
+        try {
+          const config = this.store.snapshot().config;
+          const report = t.department === 'denuncia';
+          const logId = report ? (await this.reportLog(config)).id : config.logChannelId;
+          const destination = report ? logId : this.archiveChannelId;
+          const permitted = report ? t.roleIds : (await (await this.guild()).roles.fetch())
+            .filter(role => !role.managed && role.name === 'Administrador' && role.permissions.has(P.Administrator)).map(role => role.id);
+          const archiveMessageId = await archiveTicket(this.client.rest, this.guildId, this.client.user!.id, t, logId, destination, permitted, {
+            remember: messageId => this.store.transact(s => { s.tickets.find(item => item.id === t.id)!.archiveMessageId = messageId; }),
+          });
+          await this.store.transact(s => {
+            const saved = s.tickets.find(item => item.id === t.id)!;
+            saved.archiveMessageId = archiveMessageId;
+            delete saved.archivePending;
+          });
+          log('ticket_archived', { channelId: t.channelId, messageId: archiveMessageId });
+        } catch (e) { log('ticket_archive_pending', { channelId: t.channelId, code: errorCode(e) }, 'warn'); }
+      }
+    });
   }
   async recover(): Promise<void> {
     const creating = this.store.snapshot().tickets.filter(t => t.status === 'creating');
