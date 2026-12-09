@@ -1,5 +1,6 @@
 import { AttachmentBuilder, MessageFlags, PermissionFlagsBits, TextDisplayBuilder, type Client, type Interaction, type ChatInputCommandInteraction, type ModalSubmitInteraction } from 'discord.js';
 import type { Env } from '../config/env.js';
+import { punishmentInteraction } from '../services/punishments.js';
 import { showDepartures } from '../events/departures.js';
 import { kinds, palette, type Kind } from '../config/defaults.js';
 import { controls, form, postForm, linkForm, closingForm, videoForm, youtubeForm, peopleForm } from '../components/forms.js';
@@ -141,10 +142,13 @@ async function handle(i: Interaction, ctx: Context) {
     return ctx.referrals.handle(i);
   }
   if ((i.isChatInputCommand() && ['ticket', 'atendimentos'].includes(i.commandName)) || ('customId' in i && i.customId.startsWith('ticket:'))) return ticketInteraction(i, ctx);
+  if ((i.isChatInputCommand() && i.commandName === 'punicao') || (i.isButton() && i.customId.startsWith('punicao:'))) {
+    return punishmentInteraction(i, ctx.env);
+  }
   if (i.isChatInputCommand() && i.commandName === 'saidas') return showDepartures(i, ctx);
   if (i.isChatInputCommand() && i.commandName === 'ajuda') {
     if (i.guildId !== ctx.env.guildId) throw new UserError('Este bot está restrito ao servidor configurado.');
-    return i.reply({ content: '**Ascendio RP • Orientações**\nConsulte os canais de regras e ambientação antes de iniciar sua história.\n\n**Equipe:** use /anuncio, /evento, /spoiler ou /comunicado para compor uma publicação. Revise a prévia privada e confirme. /regras reúne o regulamento. /configurar edita os canais, cargos, identidade e templates.\n\nPublicações exigem Gerenciar mensagens ou um cargo autorizado. Configurações exigem Gerenciar servidor.', flags: MessageFlags.Ephemeral });
+    return i.reply({ content: '**Ascendio RP • Orientações**\nConsulte os canais de regras e ambientação antes de iniciar sua história.\n\n**Moderação:** use /punicao para registrar uma punição em Advertências.\n\n**Equipe:** use /anuncio, /evento, /spoiler ou /comunicado para compor uma publicação. Revise a prévia privada e confirme. /regras reúne o regulamento. /configurar edita os canais, cargos, identidade e templates.\n\nPublicações exigem Gerenciar mensagens ou um cargo autorizado. Configurações exigem Gerenciar servidor.', flags: MessageFlags.Ephemeral });
   }
   const configuring = (i.isChatInputCommand() && i.commandName === 'configurar') || (i.isModalSubmit() && i.customId.startsWith('cfg:'));
   await currentMember(i, ctx, configuring);

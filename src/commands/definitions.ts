@@ -6,6 +6,12 @@ const channels = [ChannelType.GuildText, ChannelType.GuildAnnouncement] as const
 const admin = (name: string, description: string, config = false) => new SlashCommandBuilder().setName(name).setDescription(description).setContexts(InteractionContextType.Guild)
   .setDefaultMemberPermissions(config ? PermissionFlagsBits.ManageGuild : PermissionFlagsBits.ManageMessages);
 export const commands = [
+  new SlashCommandBuilder().setName('punicao').setDescription('Registre uma punição no canal de advertências com prévia privada.')
+    .setContexts(InteractionContextType.Guild).setDefaultMemberPermissions(PermissionFlagsBits.ModerateMembers)
+    .addUserOption(o => o.setName('jogador').setDescription('Pessoa que recebeu a punição').setRequired(true))
+    .addStringOption(o => o.setName('punicao').setDescription('Ex.: Advertência verbal, suspensão de 3 dias').setMaxLength(90).setRequired(true))
+    .addStringOption(o => o.setName('motivo').setDescription('Descreva a ocorrência ou indique a regra violada').setMaxLength(450).setRequired(true))
+    .addStringOption(o => o.setName('id_jogo').setDescription('ID do jogador no servidor de RP, se houver').setMaxLength(40)),
   new SlashCommandBuilder().setName('allowlist').setDescription('Preencha sua ficha ou consulte o andamento da Allowlist.').setContexts(InteractionContextType.Guild),
   new SlashCommandBuilder().setName('saidas').setDescription('Consulte o registro privado de saídas do servidor.')
     .setContexts(InteractionContextType.Guild).setDefaultMemberPermissions(0)
