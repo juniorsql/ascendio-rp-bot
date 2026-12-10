@@ -25,6 +25,9 @@ export interface Ticket {
   creationAttempted?: boolean;
   archivePending?: boolean;
   archiveMessageId?: string;
+  archiveRemovalApproved?: boolean;
+  archiveFailures?: number;
+  archiveNextAttempt?: number;
   kind?: 'thread'; parentChannelId?: string;
   notificationStatus?: 'pending' | 'sending' | 'sent'; notificationChannelId?: string; notificationMessageId?: string;
   participants?: { userId: string; addedBy: string; addedAt: number; pending?: boolean; removalPendingBy?: string }[];
@@ -81,6 +84,7 @@ function validateState(s: TicketState): void {
     for (const id of t.roleIds) snowflake(id);
     if (t.department === 'denuncia' && (t.kind || t.participants?.length || (t.notificationChannelId && t.notificationChannelId !== t.channelId) || new Set(t.roleIds).size !== 3 || !t.roleIds.every(id => s.config.routes.denuncia.roleIds.includes(id)))) throw new Error('Denúncia com acesso inválido.');
     if (t.archiveMessageId) snowflake(t.archiveMessageId);
+    if (t.archiveRemovalApproved !== undefined && (t.archiveRemovalApproved !== true || !t.archivePending || !t.archiveMessageId)) throw new Error('Remoção de canal inválida.');
     if (t.archivePending !== undefined && (t.archivePending !== true || t.status !== 'closed' || !t.logMessageId || t.kind)) throw new Error('Arquivo de ticket inválido.');
     if (t.controlsVersion !== undefined && t.controlsVersion !== 1 && t.controlsVersion !== ticketControlsVersion) throw new Error('Controles de ticket inválidos.');
     if (t.participants !== undefined) {

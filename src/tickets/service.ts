@@ -1,3 +1,4 @@
+import { join } from 'node:path';
 import { archiveTicket } from './archive.js';
 import { randomUUID } from 'node:crypto';
 import { ActionRowBuilder, ButtonBuilder, ButtonStyle, ChannelType, ContainerBuilder, MessageFlags, PermissionFlagsBits as P, PermissionsBitField, SeparatorBuilder, StringSelectMenuBuilder, TextDisplayBuilder, type Client, type Guild, type GuildMember, type OverwriteResolvable, type TextChannel, type ThreadChannel } from 'discord.js';
@@ -521,6 +522,7 @@ export class Tickets {
     await this.exclusive('archive', async () => {
       const pending = this.store.snapshot().tickets.filter(t => t.status === 'closed' && t.archivePending);
       for (const t of pending) {
+        if (t.archiveNextAttempt && t.archiveNextAttempt > Date.now()) continue;
         try {
           const config = this.store.snapshot().config;
           const report = t.department === 'denuncia';
@@ -528,16 +530,50 @@ export class Tickets {
           const destination = report ? logId : this.archiveChannelId;
           const permitted = report ? t.roleIds : (await (await this.guild()).roles.fetch())
             .filter(role => !role.managed && role.name === 'Administrador' && role.permissions.has(P.Administrator)).map(role => role.id);
+          // Uma queda após DELETE pode ocorrer antes de gravarmos a conclusão.
+          if (t.archiveRemovalApproved && t.archiveMessageId && t.channelId) {
+            const exists = await this.client.channels.fetch(t.channelId, { force: true }).catch(e => {
+              if (e.code === 10003) return null;
+              throw e;
+            });
+            if (!exists) {
+              await this.store.transact(s => {
+                const saved = s.tickets.find(item => item.id === t.id)!;
+                delete saved.archivePending;
+                delete saved.archiveRemovalApproved;
+                delete saved.archiveFailures;
+                delete saved.archiveNextAttempt;
+              });
+              continue;
+            }
+          }
           const archiveMessageId = await archiveTicket(this.client.rest, this.guildId, this.client.user!.id, t, logId, destination, permitted, {
+            workRoot: join(this.store.dir, 'archive-work'),
+            approveRemoval: messageId => this.store.transact(s => {
+              const saved = s.tickets.find(item => item.id === t.id)!;
+              if (saved.archiveMessageId !== messageId) throw new Error('Arquivo inconsistente.');
+              saved.archiveRemovalApproved = true;
+            }),
             remember: messageId => this.store.transact(s => { s.tickets.find(item => item.id === t.id)!.archiveMessageId = messageId; }),
           });
           await this.store.transact(s => {
             const saved = s.tickets.find(item => item.id === t.id)!;
             saved.archiveMessageId = archiveMessageId;
+            delete saved.archiveFailures;
+            delete saved.archiveNextAttempt;
             delete saved.archivePending;
+            delete saved.archiveRemovalApproved;
           });
           log('ticket_archived', { channelId: t.channelId, messageId: archiveMessageId });
-        } catch (e) { log('ticket_archive_pending', { channelId: t.channelId, code: errorCode(e) }, 'warn'); }
+        } catch (e) {
+          await this.store.transact(s => {
+            const saved = s.tickets.find(item => item.id === t.id)!;
+            saved.archiveFailures = Math.min((saved.archiveFailures ?? 0) + 1, 8);
+            const delay = Math.min(6 * 3_600_000, 300_000 * 2 ** (saved.archiveFailures - 1));
+            saved.archiveNextAttempt = Date.now() + delay;
+          });
+          log('ticket_archive_pending', { channelId: t.channelId, code: errorCode(e) }, 'warn');
+        }
       }
     });
   }

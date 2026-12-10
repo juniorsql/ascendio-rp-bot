@@ -1,3 +1,4 @@
+import { clearArchiveJob, hasArchiveJob, jobDirectory, publishArchiveParts } from './archive-parts.js';
 import { createHash } from 'node:crypto';
 import { zipSync, unzipSync } from 'fflate';
 import { Routes, type APIMessage, type APITextChannel, type REST } from 'discord.js';
@@ -75,7 +76,7 @@ async function build(messages: APIMessage[]) {
   return { zip, digest: sha(zip) };
 }
 
-export async function archiveTicket(rest: REST, guild: string, bot: string, t: Closed, logId: string, destination: string, allowed: string[], options: { local?: (zip: Uint8Array, messages: APIMessage[]) => Promise<void>; remember?: (id: string) => Promise<void> } = {}) {
+export async function archiveTicket(rest: REST, guild: string, bot: string, t: Closed, logId: string, destination: string, allowed: string[], options: { workRoot?: string; approveRemoval?: (id: string) => Promise<void>; local?: (zip: Uint8Array, messages: APIMessage[]) => Promise<void>; remember?: (id: string) => Promise<void> } = {}) {
   check(t.channelId && t.logMessageId && destination !== t.channelId && logId !== t.channelId, 'archive_ids');
   const id = t.channelId;
   const channel = async (cid: string) => await rest.get(Routes.channel(cid)) as APITextChannel;
@@ -89,13 +90,23 @@ export async function archiveTicket(rest: REST, guild: string, bot: string, t: C
   check(messages.some(m => m.author.id === bot && m.components?.some(row => 'components' in row && row.components.some(b => 'custom_id' in b && b.custom_id === 'ticket:close:' + t.id && 'disabled' in b && b.disabled))), 'archive_button');
   const mark = fingerprint(messages);
   const previous = card.description.match(/\[Abrir arquivo privado\]\(https:\/\/discord\.com\/channels\/(\d+)\/(\d+)\/(\d+)\)/);
-  let archiveId: string, digest: string;
+  const directory = options.workRoot && jobDirectory(options.workRoot, t.id, mark, destination);
+  const split = directory && ((!previous && !t.archiveMessageId) || await hasArchiveJob(directory));
+  let archiveId: string, digest: string | undefined;
   if (!previous) check(card.description.includes('Histórico preservado: <#' + id + '>'), 'archive_target');
-  if (previous || t.archiveMessageId) {
-    if (previous) check(previous[1] === guild && previous[2] === destination && previous[3], 'archive_link');
+  if (previous) check(previous[1] === guild && previous[2] === destination && previous[3], 'archive_link');
+  if (split && directory) {
+    archiveId = await publishArchiveParts({
+      directory, rest, guild, bot, ticket: t.id, department: t.department, destination, mark,
+      ensureAccess: async () => checkDestination(await channel(destination), guild, bot, allowed),
+    }, messages, transcript(messages));
+    check(!previous || previous[3] === archiveId, 'archive_link');
+    check(!t.archiveMessageId || t.archiveMessageId === archiveId, 'archive_changed');
+  } else if (previous || t.archiveMessageId) {
     archiveId = previous?.[3] ?? t.archiveMessageId!;
     const post = await rest.get(Routes.channelMessage(destination, archiveId)) as APIMessage;
     check(post.author.id === bot && post.content.includes(t.id) && post.content.includes(mark), 'archive_changed');
+    check(!post.content.includes('Índice do arquivo privado'), 'archive_missing_parts');
     digest = post.content.match(/SHA-256: ([a-f0-9]{64})/)?.[1] ?? '';
   } else {
     const built = await build(messages);
@@ -108,8 +119,10 @@ export async function archiveTicket(rest: REST, guild: string, bot: string, t: C
     }) as APIMessage;
     archiveId = post.id;
   }
-  const saved = await rest.get(Routes.channelMessage(destination, archiveId)) as APIMessage;
-  check(saved.author.id === bot && saved.attachments[0] && sha(await download(saved.attachments[0].url)) === digest, 'archive_integrity');
+  if (!split) {
+    const saved = await rest.get(Routes.channelMessage(destination, archiveId)) as APIMessage;
+    check(saved.author.id === bot && saved.attachments[0] && sha(await download(saved.attachments[0].url)) === digest, 'archive_integrity');
+  }
   if (!t.archiveMessageId) await options.remember?.(archiveId);
   const link = `[Abrir arquivo privado](https://discord.com/channels/${guild}/${destination}/${archiveId})`;
   if (!previous) {
@@ -122,6 +135,8 @@ export async function archiveTicket(rest: REST, guild: string, bot: string, t: C
   checkDestination(await channel(destination), guild, bot, allowed);
   assertClosed(await channel(id), t, guild);
   check(fingerprint(await history(rest, id)) === mark, 'archive_changed');
+  await options.approveRemoval?.(archiveId);
   await rest.delete(Routes.channel(id), { reason: 'Ticket encerrado com arquivo privado verificado: ' + archiveId });
+  if (split && options.workRoot && directory) await clearArchiveJob(options.workRoot, directory);
   return archiveId;
 }
