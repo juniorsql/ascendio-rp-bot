@@ -59,6 +59,8 @@ test('divide mais de 36 MB, retoma resposta de envio perdida e confere todas as 
       bytes = copies.get(url)!; reads.set(url, (reads.get(url) ?? 0) + 1);
       if (corrupt && url.includes('/101/')) bytes = Buffer.alloc(bytes.length, 0);
     }
+    // O CDN pode entregar o índice descomprimido ao fetch sem Content-Length.
+    if (url.endsWith('.txt')) return new Response(new Uint8Array(bytes));
     return new Response(new Uint8Array(bytes), { headers: { 'content-length': String(bytes.length) } });
   });
   const run = () => archiveTicket(rest, guild, bot, ticket, logId, dest, [], { workRoot: root });

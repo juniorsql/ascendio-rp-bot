@@ -170,8 +170,8 @@ async function publishVerified(ctx: Context, journal: Journal, key: string, name
   requireArchive(post.author.id === ctx.bot && post.content.split('\n').includes(tag) && attachment?.filename === name
     && attachment.size === receipt.size && post.content.includes('SHA-256: ' + receipt.digest), 'archive_integrity');
   if (receipt.attachment !== attachment.id) {
-    const resp = await fetch(attachmentUrl(attachment.url), { redirect: 'error', signal: AbortSignal.timeout(60_000) });
-    requireArchive(resp.ok && Number(resp.headers.get('content-length')) === receipt.size, 'archive_integrity');
+    const resp = await fetch(attachmentUrl(attachment.url), { redirect: 'error', signal: AbortSignal.timeout(60_000), headers: { 'Accept-Encoding': 'identity' } });
+    requireArchive(resp.ok, 'archive_integrity');
     const bytes = Buffer.from(await resp.arrayBuffer());
     requireArchive(bytes.length === receipt.size && hash(bytes) === receipt.digest, 'archive_integrity');
     receipt.attachment = attachment.id; await save();
